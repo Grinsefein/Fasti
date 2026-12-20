@@ -1,0 +1,6 @@
+{
+  "name": "ChronoSelf",
+  "description": "Self-hostable Material 3 Expressive Google Calendar clone with offline sync and Docker REST backend",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

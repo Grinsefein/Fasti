@@ -1,0 +1,16 @@
+services:
+  chronoself:
+    build: .
+    container_name: chronoself-server
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      - PORT=8080
+      - JWT_SECRET=${JWT_SECRET:-replace-with-a-long-random-secret}
+      - DB_PATH=/data/chronoself.db
+    volumes:
+      - chronoself_data:/data
+
+volumes:
+  chronoself_data:

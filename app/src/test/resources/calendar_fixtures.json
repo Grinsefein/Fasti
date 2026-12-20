@@ -1,0 +1,212 @@
+{
+  "recurrenceFixtures": [
+    {
+      "name": "eu_dst_spring_forward_weekly_0900_berlin",
+      "description": "Weekly 09:00 Europe/Berlin stays 09:00 local across March 2026 DST spring-forward (CET UTC+1 -> CEST UTC+2 on 2026-03-29)",
+      "event": {
+        "id": "dst-eu-spring",
+        "startUtc": "2026-03-23T08:00:00Z",
+        "endUtc": "2026-03-23T09:00:00Z",
+        "tzid": "Europe/Berlin",
+        "allDay": false,
+        "rrule": "FREQ=WEEKLY"
+      },
+      "rangeFromUtc": "2026-03-22T00:00:00Z",
+      "rangeToUtc": "2026-04-07T23:59:59Z",
+      "expectedStartsUtc": [
+        "2026-03-23T08:00:00Z",
+        "2026-03-30T07:00:00Z",
+        "2026-04-06T07:00:00Z"
+      ]
+    },
+    {
+      "name": "eu_dst_fall_back_weekly_0900_berlin",
+      "description": "Weekly 09:00 Europe/Berlin stays 09:00 local across Oct 2026 DST fall-back (CEST UTC+2 -> CET UTC+1 on 2026-10-25)",
+      "event": {
+        "id": "dst-eu-fall",
+        "startUtc": "2026-10-19T07:00:00Z",
+        "endUtc": "2026-10-19T08:00:00Z",
+        "tzid": "Europe/Berlin",
+        "allDay": false,
+        "rrule": "FREQ=WEEKLY"
+      },
+      "rangeFromUtc": "2026-10-18T00:00:00Z",
+      "rangeToUtc": "2026-11-03T23:59:59Z",
+      "expectedStartsUtc": [
+        "2026-10-19T07:00:00Z",
+        "2026-10-26T08:00:00Z",
+        "2026-11-02T08:00:00Z"
+      ]
+    },
+    {
+      "name": "us_dst_spring_forward_weekly_0900_ny",
+      "description": "Weekly 09:00 America/New_York stays 09:00 local across March 2026 DST spring-forward (EST UTC-5 -> EDT UTC-4 on 2026-03-08)",
+      "event": {
+        "id": "dst-us-spring",
+        "startUtc": "2026-03-02T14:00:00Z",
+        "endUtc": "2026-03-02T15:00:00Z",
+        "tzid": "America/New_York",
+        "allDay": false,
+        "rrule": "FREQ=WEEKLY"
+      },
+      "rangeFromUtc": "2026-03-01T00:00:00Z",
+      "rangeToUtc": "2026-03-17T23:59:59Z",
+      "expectedStartsUtc": [
+        "2026-03-02T14:00:00Z",
+        "2026-03-09T13:00:00Z",
+        "2026-03-16T13:00:00Z"
+      ]
+    },
+    {
+      "name": "us_dst_fall_back_weekly_0900_ny",
+      "description": "Weekly 09:00 America/New_York stays 09:00 local across Nov 2026 DST fall-back (EDT UTC-4 -> EST UTC-5 on 2026-11-01)",
+      "event": {
+        "id": "dst-us-fall",
+        "startUtc": "2026-10-26T13:00:00Z",
+        "endUtc": "2026-10-26T14:00:00Z",
+        "tzid": "America/New_York",
+        "allDay": false,
+        "rrule": "FREQ=WEEKLY"
+      },
+      "rangeFromUtc": "2026-10-25T00:00:00Z",
+      "rangeToUtc": "2026-11-10T23:59:59Z",
+      "expectedStartsUtc": [
+        "2026-10-26T13:00:00Z",
+        "2026-11-02T14:00:00Z",
+        "2026-11-09T14:00:00Z"
+      ]
+    },
+    {
+      "name": "monthly_last_day_bymonthday_minus_1",
+      "description": "Monthly rule with BYMONTHDAY=-1 hits Jan 31, Feb 28 (non-leap), Mar 31, Apr 30",
+      "event": {
+        "id": "month-last-day",
+        "startUtc": "2026-01-31T10:00:00Z",
+        "endUtc": "2026-01-31T11:00:00Z",
+        "tzid": "UTC",
+        "allDay": false,
+        "rrule": "FREQ=MONTHLY;BYMONTHDAY=-1"
+      },
+      "rangeFromUtc": "2026-01-01T00:00:00Z",
+      "rangeToUtc": "2026-05-01T00:00:00Z",
+      "expectedStartsUtc": [
+        "2026-01-31T10:00:00Z",
+        "2026-02-28T10:00:00Z",
+        "2026-03-31T10:00:00Z",
+        "2026-04-30T10:00:00Z"
+      ]
+    },
+    {
+      "name": "monthly_31st_skips_short_months",
+      "description": "Monthly rule with BYMONTHDAY=31 only emits months that actually have 31 days",
+      "event": {
+        "id": "month-31",
+        "startUtc": "2026-01-31T12:00:00Z",
+        "endUtc": "2026-01-31T13:00:00Z",
+        "tzid": "UTC",
+        "allDay": false,
+        "rrule": "FREQ=MONTHLY;BYMONTHDAY=31"
+      },
+      "rangeFromUtc": "2026-01-01T00:00:00Z",
+      "rangeToUtc": "2026-06-01T00:00:00Z",
+      "expectedStartsUtc": [
+        "2026-01-31T12:00:00Z",
+        "2026-03-31T12:00:00Z",
+        "2026-05-31T12:00:00Z"
+      ]
+    },
+    {
+      "name": "yearly_leap_day_2024",
+      "description": "Yearly Feb 29 event recurs on leap years only (2024, 2028)",
+      "event": {
+        "id": "leap-day",
+        "startDate": "2024-02-29",
+        "endDate": "2024-03-01",
+        "allDay": true,
+        "rrule": "FREQ=YEARLY"
+      },
+      "rangeFromDate": "2024-01-01",
+      "rangeToDate": "2029-01-01",
+      "expectedDates": [
+        "2024-02-29",
+        "2028-02-29"
+      ]
+    }
+  ],
+  "dayColumnFixtures": [
+    {
+      "name": "short_15min_event_min_height",
+      "hourHeight": 48,
+      "minHeight": 20,
+      "events": [
+        { "id": "short", "startMin": 540, "endMin": 545 }
+      ],
+      "expected": [
+        { "id": "short", "column": 0, "totalColumns": 1, "left": 0.0, "width": 1.0, "top": 432.0, "height": 20.0 }
+      ]
+    },
+    {
+      "name": "overlap_with_rightward_span",
+      "hourHeight": 48,
+      "minHeight": 20,
+      "events": [
+        { "id": "a", "startMin": 540, "endMin": 720 },
+        { "id": "b", "startMin": 540, "endMin": 600 },
+        { "id": "c", "startMin": 600, "endMin": 660 },
+        { "id": "d", "startMin": 540, "endMin": 600 }
+      ],
+      "expected": [
+        { "id": "a", "column": 0, "totalColumns": 3, "span": 1 },
+        { "id": "b", "column": 1, "totalColumns": 3, "span": 1 },
+        { "id": "d", "column": 2, "totalColumns": 3, "span": 1 },
+        { "id": "c", "column": 1, "totalColumns": 3, "span": 2 }
+      ]
+    },
+    {
+      "name": "ten_overlapping_events_single_slot",
+      "hourHeight": 48,
+      "minHeight": 20,
+      "events": [
+        { "id": "e0", "startMin": 600, "endMin": 660 },
+        { "id": "e1", "startMin": 600, "endMin": 660 },
+        { "id": "e2", "startMin": 600, "endMin": 660 },
+        { "id": "e3", "startMin": 600, "endMin": 660 },
+        { "id": "e4", "startMin": 600, "endMin": 660 },
+        { "id": "e5", "startMin": 600, "endMin": 660 },
+        { "id": "e6", "startMin": 600, "endMin": 660 },
+        { "id": "e7", "startMin": 600, "endMin": 660 },
+        { "id": "e8", "startMin": 600, "endMin": 660 },
+        { "id": "e9", "startMin": 600, "endMin": 660 }
+      ],
+      "expectedTotalColumns": 10
+    },
+    {
+      "name": "midnight_crossing_split",
+      "event": { "id": "night", "startDay": "2026-12-20", "startMin": 1350, "endDay": "2026-12-21", "endMin": 90 },
+      "expectedSegments": [
+        { "day": "2026-12-20", "startMin": 1350, "endMin": 1440, "continuesBefore": false, "continuesAfter": true },
+        { "day": "2026-12-21", "startMin": 0, "endMin": 90, "continuesBefore": true, "continuesAfter": false }
+      ]
+    }
+  ],
+  "monthLaneFixtures": [
+    {
+      "name": "multiday_lane_packing_sorted_start_then_length",
+      "weekStart": "2026-12-13",
+      "maxLanes": 2,
+      "events": [
+        { "id": "long", "startDate": "2026-12-13", "endDateInclusive": "2026-12-16" },
+        { "id": "short1", "startDate": "2026-12-13", "endDateInclusive": "2026-12-13" },
+        { "id": "followup", "startDate": "2026-12-14", "endDateInclusive": "2026-12-15" },
+        { "id": "overflow", "startDate": "2026-12-14", "endDateInclusive": "2026-12-14" }
+      ],
+      "expectedSegments": [
+        { "id": "long", "startCol": 0, "span": 4, "lane": 0 },
+        { "id": "short1", "startCol": 0, "span": 1, "lane": 1 },
+        { "id": "followup", "startCol": 1, "span": 2, "lane": 1 },
+        { "id": "overflow", "startCol": 1, "span": 1, "lane": 2 }
+      ],
+      "expectedOverflowByDay": { "1": 1 }
+    }
+  ]
+}
