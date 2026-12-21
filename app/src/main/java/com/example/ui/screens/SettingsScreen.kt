@@ -577,7 +577,7 @@ fun SettingsScreen(
 
         Button(
           onClick = { onConnectServer(serverUrl, email, password, displayName, isRegisterMode) },
-          enabled = !isAuthenticating && serverUrl.isNotBlank() && email.isNotBlank() && password.length >= 4,
+          enabled = !isAuthenticating && serverUrl.isNotBlank() && email.isNotBlank() && password.length >= (if (isRegisterMode) 8 else 1),
           shape = RoundedCornerShape(14.dp),
           modifier = Modifier.fillMaxWidth().testTag("server_connect_button"),
         ) {

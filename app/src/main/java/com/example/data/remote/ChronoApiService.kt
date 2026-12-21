@@ -31,7 +31,7 @@ data class HealthResponse(
 data class AuthRequest(val email: String, val password: String, val name: String? = null)
 
 @JsonClass(generateAdapter = true)
-data class UserDto(val id: String, val email: String, val name: String)
+data class UserDto(val id: String, val email: String? = null, val name: String = "", val username: String? = null, val role: String = "user")
 
 @JsonClass(generateAdapter = true)
 data class AuthResponse(val token: String, val user: UserDto)

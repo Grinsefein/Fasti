@@ -595,8 +595,8 @@ class CalendarRepository(
       accountId = accountId,
       serverUrl = base,
       authToken = resp.token,
-      userEmail = resp.user.email,
-      userName = resp.user.name,
+      userEmail = resp.user.email ?: resp.user.username ?: email.trim(),
+      userName = resp.user.name.ifBlank { resp.user.username ?: email.trim().substringBefore("@") },
     )
     syncNow().getOrThrow()
   }
