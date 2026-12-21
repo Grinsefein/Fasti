@@ -34,12 +34,15 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudQueue
+import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.ManageAccounts
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.SyncDisabled
+import androidx.compose.material.icons.filled.ViewWeek
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
@@ -51,6 +54,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -64,6 +68,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -85,9 +90,15 @@ import com.lateinlabs.chronoself.data.model.DateFormatters
 import com.lateinlabs.chronoself.data.model.ServerConfig
 import com.lateinlabs.chronoself.data.model.SyncStatus
 import com.lateinlabs.chronoself.data.model.ThemePreference
+import com.lateinlabs.chronoself.data.model.TimeZoneOptions
+import com.lateinlabs.chronoself.data.nativecal.ColorDiagnosticReport
+import com.lateinlabs.chronoself.data.nativecal.DeviceCalendarTarget
+import com.lateinlabs.chronoself.data.nativecal.RecoveryProgressState
 import com.lateinlabs.chronoself.ui.components.LocalThemeRevealController
+import com.lateinlabs.chronoself.ui.components.RecoverDeviceEventsDialog
 import com.lateinlabs.chronoself.ui.theme.EventColorOption
 import java.util.Calendar
+import kotlinx.coroutines.launch
 
 private val WEEK_DAY_OPTIONS =
   listOf(
@@ -130,6 +141,17 @@ fun SettingsScreen(
   onUpdatePreferences: ((AppPreferences) -> AppPreferences) -> Unit,
   onPermissionResult: (Boolean) -> Unit,
   onSyncNativeNow: () -> Unit,
+  onRestoreDeviceCalendars: () -> Unit = {},
+  recoverableDeviceEventCount: Int = 0,
+  recoveryProgress: RecoveryProgressState = RecoveryProgressState(),
+  colorDiagnostic: ColorDiagnosticReport? = null,
+  isInspectingColors: Boolean = false,
+  onInspectColors: (Long?) -> Unit = {},
+  onLoadWritableNativeCalendars: suspend () -> List<DeviceCalendarTarget> = { emptyList() },
+  onMoveBackToNativeCalendar: (Long?, Boolean, Boolean) -> Unit = { _, _, _ -> },
+  onCancelRecovery: () -> Unit = {},
+  onClearRecoveryProgress: () -> Unit = {},
+  onOpenBookings: () -> Unit = {},
   onTestHealth: (String) -> Unit,
   onConnectServer: (url: String, email: String, password: String, name: String, isRegister: Boolean) -> Unit,
   onDisconnectServer: () -> Unit,
@@ -167,6 +189,7 @@ fun SettingsScreen(
   var displayName by remember { mutableStateOf("") }
   var isRegisterMode by remember { mutableStateOf(false) }
   var showPassword by remember { mutableStateOf(false) }
+  var showSecondaryTzPicker by remember { mutableStateOf(false) }
 
   val permissionLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
@@ -219,6 +242,144 @@ fun SettingsScreen(
           .padding(horizontal = 16.dp, vertical = 8.dp),
       verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+      // Temporary recovery card: move previously captured on-device entries back to a real calendar
+      val recoveryScope = rememberCoroutineScope()
+      var showMoveBackDialog by remember { mutableStateOf(false) }
+      var isLoadingMoveBackTargets by remember { mutableStateOf(false) }
+      var moveBackTargets by remember { mutableStateOf<List<DeviceCalendarTarget>>(emptyList()) }
+      if (showMoveBackDialog) {
+        RecoverDeviceEventsDialog(
+          recoverableCount = recoverableDeviceEventCount,
+          targets = moveBackTargets,
+          progress = recoveryProgress,
+          colorDiagnostic = colorDiagnostic,
+          isInspectingColors = isInspectingColors,
+          isLoadingTargets = isLoadingMoveBackTargets,
+          onInspectColors = onInspectColors,
+          onConfirmMoveBack = onMoveBackToNativeCalendar,
+          onCancel = onCancelRecovery,
+          onDismiss = {
+            showMoveBackDialog = false
+            if (!recoveryProgress.isRunning) {
+              onClearRecoveryProgress()
+            }
+          },
+        )
+      }
+      SettingsSectionCard(title = "Temporary Recovery · On-Device Entries") {
+        Text(
+          text =
+            if (recoverableDeviceEventCount > 0) {
+              "Found $recoverableDeviceEventCount stored on-device event(s) in ChronoSelf. Copy them back into your real Calendar app in fast batches — nothing is deleted here."
+            } else {
+              "Restore any previously re-tagged on-device calendar back to your native Calendar app."
+            },
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (!permissionGranted) {
+          Button(
+            onClick = {
+              permissionLauncher.launch(
+                arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR)
+              )
+            },
+            modifier = Modifier.fillMaxWidth().testTag("temp_recovery_grant_permission"),
+          ) {
+            Text("Grant Calendar Permissions to Recover")
+          }
+        } else if (recoveryProgress.isRunning) {
+          val pct =
+            if (recoveryProgress.total > 0) (recoveryProgress.fraction * 100f).toInt().coerceIn(0, 100)
+            else 0
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text(
+              text = recoveryProgress.phase.ifBlank { "Recovering…" },
+              style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+              modifier = Modifier.weight(1f),
+            )
+            if (recoveryProgress.total > 0) {
+              Spacer(modifier = Modifier.width(8.dp))
+              Text(
+                text = "${recoveryProgress.processed}/${recoveryProgress.total} ($pct%)",
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.primary,
+              )
+            }
+          }
+          if (recoveryProgress.total == 0) {
+            LinearProgressIndicator(
+              modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp))
+            )
+          } else {
+            LinearProgressIndicator(
+              progress = { recoveryProgress.fraction },
+              modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
+            )
+          }
+          Text(
+            text =
+              "${recoveryProgress.movedEvents} copied · ${recoveryProgress.skippedDuplicates} skipped · ${recoveryProgress.failedEvents} failed",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            OutlinedButton(
+              onClick = { showMoveBackDialog = true },
+              modifier = Modifier.weight(1f).testTag("temp_view_recovery_progress_button"),
+            ) {
+              Text("View Progress")
+            }
+            TextButton(
+              onClick = onCancelRecovery,
+              modifier = Modifier.testTag("temp_cancel_recovery_button"),
+            ) {
+              Text("Cancel")
+            }
+          }
+        } else {
+          Button(
+            onClick = {
+              if (recoverableDeviceEventCount > 0) {
+                onClearRecoveryProgress()
+                moveBackTargets = emptyList()
+                isLoadingMoveBackTargets = true
+                showMoveBackDialog = true
+                recoveryScope.launch {
+                  moveBackTargets = onLoadWritableNativeCalendars()
+                  isLoadingMoveBackTargets = false
+                }
+              } else {
+                onRestoreDeviceCalendars()
+              }
+            },
+            modifier = Modifier.fillMaxWidth().testTag("temp_move_back_to_native_button"),
+          ) {
+            Text(
+              if (recoverableDeviceEventCount > 0) {
+                "Move $recoverableDeviceEventCount Entries Back to Real Calendar"
+              } else {
+                "Restore On-Device Calendars"
+              }
+            )
+          }
+        }
+        if (nativeSyncSummary != null && !recoveryProgress.isRunning) {
+          Text(
+            text = nativeSyncSummary,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.primary,
+          )
+        }
+      }
+
       // Section 1: General Calendar Preferences
       SettingsSectionCard(title = "General Calendar") {
         Text("Theme", style = MaterialTheme.typography.labelLarge)
@@ -331,6 +492,135 @@ fun SettingsScreen(
               }
             },
             modifier = Modifier.testTag("settings_reminders_switch"),
+          )
+        }
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+            Icon(
+              imageVector = Icons.Filled.ViewWeek,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.size(20.dp),
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Column {
+              Text("Show week numbers (KW)", style = MaterialTheme.typography.bodyLarge)
+              Text(
+                text = "Display ISO calendar weeks across grids and Schedule view",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+          }
+          Switch(
+            checked = preferences.showWeekNumbers,
+            onCheckedChange = { enabled ->
+              onUpdatePreferences { it.copy(showWeekNumbers = enabled) }
+            },
+            modifier = Modifier.testTag("settings_week_numbers_switch"),
+          )
+        }
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+            Icon(
+              imageVector = Icons.Filled.Public,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.size(20.dp),
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Column {
+              Text("Show secondary time zone", style = MaterialTheme.typography.bodyLarge)
+              Text(
+                text = "Adds a side-by-side DST-aware time column in Day & Week views",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+          }
+          Switch(
+            checked = preferences.showSecondaryTimeZone,
+            onCheckedChange = { enabled ->
+              onUpdatePreferences { it.copy(showSecondaryTimeZone = enabled) }
+            },
+            modifier = Modifier.testTag("settings_secondary_tz_switch"),
+          )
+        }
+
+        if (preferences.showSecondaryTimeZone) {
+          Row(
+            modifier =
+              Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .clickable { showSecondaryTzPicker = true }
+                .padding(horizontal = 8.dp, vertical = 10.dp)
+                .testTag("settings_secondary_tz_picker"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Column(modifier = Modifier.weight(1f)) {
+              Text("Secondary time zone", style = MaterialTheme.typography.labelLarge)
+              Text(
+                text = TimeZoneOptions.displayLabel(preferences.secondaryTimeZoneId),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+              )
+            }
+            Text(
+              text = "Change",
+              style = MaterialTheme.typography.labelLarge,
+              color = MaterialTheme.colorScheme.primary,
+            )
+          }
+        }
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+        Row(
+          modifier =
+            Modifier.fillMaxWidth()
+              .clip(RoundedCornerShape(12.dp))
+              .clickable { onOpenBookings() }
+              .padding(horizontal = 8.dp, vertical = 10.dp)
+              .testTag("settings_open_bookings_row"),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+            Icon(
+              imageVector = Icons.Filled.EventAvailable,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.size(20.dp),
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Column {
+              Text("Appointment schedules", style = MaterialTheme.typography.bodyLarge)
+              Text(
+                text = "Configure booking windows, buffers, and shareable links",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+          }
+          Text(
+            text = "Manage",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
           )
         }
       }
@@ -616,7 +906,7 @@ fun SettingsScreen(
         }
         Text(
           text =
-            "Publishes ChronoSelf calendars to the system Calendar app and syncs external edits back automatically.",
+            "Registers each logged-in ChronoSelf account in Android's Account Manager so its calendars appear natively in the system Calendar app. On-device calendars are mirrored as read-only and never overwritten.",
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -655,6 +945,12 @@ fun SettingsScreen(
             Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(8.dp))
             Text("Sync Native Calendars Now")
+          }
+          OutlinedButton(
+            onClick = onRestoreDeviceCalendars,
+            modifier = Modifier.fillMaxWidth().testTag("restore_device_calendars_button"),
+          ) {
+            Text("Restore On-Device Calendars")
           }
         }
 
@@ -791,6 +1087,17 @@ fun SettingsScreen(
 
       Spacer(modifier = Modifier.height(16.dp))
     }
+  }
+
+  if (showSecondaryTzPicker) {
+    TimeZonePickerDialog(
+      selectedZoneId = preferences.secondaryTimeZoneId,
+      onSelect = { zoneId ->
+        onUpdatePreferences { it.copy(secondaryTimeZoneId = zoneId) }
+        showSecondaryTzPicker = false
+      },
+      onDismiss = { showSecondaryTzPicker = false },
+    )
   }
 }
 

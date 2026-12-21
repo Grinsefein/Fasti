@@ -42,10 +42,16 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import com.lateinlabs.chronoself.data.layout.CalendarLayoutEngine
 import com.lateinlabs.chronoself.data.local.EventEntity
 import com.lateinlabs.chronoself.data.model.DateFormatters
 import com.lateinlabs.chronoself.data.model.DayKey
+import com.lateinlabs.chronoself.data.model.EventType
 import com.lateinlabs.chronoself.data.repository.CalendarRepository
 import com.lateinlabs.chronoself.data.repository.EventOccurrence
 import com.lateinlabs.chronoself.ui.theme.EventColorOption
@@ -114,6 +120,8 @@ fun MonthGridView(
   visibleEvents: List<EventEntity>,
   onSelectDate: (DayKey) -> Unit,
   onEventClick: (EventEntity) -> Unit,
+  showWeekNumbers: Boolean = true,
+  onToggleTask: (EventEntity) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val anchorMonth = remember { DayKey(DayKey.today().year, DayKey.today().month, 1) }
@@ -167,6 +175,7 @@ fun MonthGridView(
     val baseLetters = listOf("S", "M", "T", "W", "T", "F", "S")
     val offset = (weekStartDay - Calendar.SUNDAY).coerceIn(0, 6)
     val orderedLetters = (0 until 7).map { baseLetters[(offset + it) % 7] }
+    val kwRailWidth = if (showWeekNumbers) 22.dp else 0.dp
     Surface(
       color = MaterialTheme.colorScheme.surface,
       modifier = Modifier.fillMaxWidth(),
@@ -174,7 +183,17 @@ fun MonthGridView(
       Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(3.dp),
+        verticalAlignment = Alignment.CenterVertically,
       ) {
+        if (showWeekNumbers) {
+          Text(
+            text = "KW",
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.SemiBold),
+            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
+            textAlign = TextAlign.Center,
+            modifier = Modifier.width(kwRailWidth),
+          )
+        }
         orderedLetters.forEach { d ->
           Text(
             text = d,
@@ -217,16 +236,40 @@ fun MonthGridView(
               )
             }
 
+          val kwNumber =
+            remember(weekStartDayKey, weekStartDay) {
+              weekStartDayKey.plusDays(if (weekStartDay == Calendar.MONDAY) 3 else 0).weekOfYear(weekStartDay)
+            }
           BoxWithConstraints(
             modifier = Modifier.weight(1f).fillMaxWidth(),
           ) {
-            val colWidth = maxWidth / 7f
+            val colWidth = (maxWidth - kwRailWidth) / 7f
 
             // Rounded Expressive Day Tiles separated by clean gaps
             Row(
               modifier = Modifier.fillMaxSize(),
               horizontalArrangement = Arrangement.spacedBy(3.dp),
             ) {
+              if (showWeekNumbers) {
+                Box(
+                  modifier =
+                    Modifier.width(kwRailWidth)
+                      .fillMaxHeight()
+                      .padding(top = 6.dp),
+                  contentAlignment = Alignment.TopCenter,
+                ) {
+                  Text(
+                    text = kwNumber.toString(),
+                    style =
+                      MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Medium,
+                      ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                    textAlign = TextAlign.Center,
+                  )
+                }
+              }
               for (col in 0 until 7) {
                 val day = weekStartDayKey.plusDays(col)
                 val inMonth = day.month == monthFirst.month
@@ -295,7 +338,7 @@ fun MonthGridView(
               val ev = seg.payload
               val palette = EventColorOption.fromKey(ev.colorKey)
               val isDeclined = ev.rsvpStatus.equals("declined", ignoreCase = true)
-              val barX = colWidth * seg.startCol + 3.dp
+              val barX = kwRailWidth + colWidth * seg.startCol + 3.dp
               val barW = (colWidth * seg.span) - 6.dp
               val barY = 29.dp + (seg.lane * 17).dp
               val barShape = RoundedCornerShape(5.dp)
@@ -343,7 +386,7 @@ fun MonthGridView(
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 modifier =
                   Modifier.offset(
-                      x = colWidth * colIdx + 4.dp,
+                      x = kwRailWidth + colWidth * colIdx + 4.dp,
                       y = 29.dp + (MAX_MONTH_LANES * 17).dp,
                     )
                     .clickable { onSelectDate(weekStartDayKey.plusDays(colIdx)) },
@@ -436,21 +479,41 @@ fun MonthGridView(
                     .clickable { onEventClick(occ.event) },
               ) {
                 Row(
-                  modifier = Modifier.height(58.dp).padding(horizontal = 8.dp, vertical = 8.dp),
+                  modifier = Modifier.height(60.dp).padding(horizontal = 6.dp, vertical = 6.dp),
                   verticalAlignment = Alignment.CenterVertically,
                 ) {
-                  Box(
-                    modifier =
-                      Modifier.width(4.dp)
-                        .fillMaxHeight()
-                        .clip(CircleShape)
-                        .background(palette.accent)
-                  )
-                  Spacer(modifier = Modifier.width(8.dp))
+                  if (occ.event.resolvedEventType() == EventType.TASK) {
+                    IconButton(
+                      onClick = { onToggleTask(occ.event) },
+                      modifier = Modifier.testTag("month_task_toggle_${occ.event.id}"),
+                    ) {
+                      Icon(
+                        imageVector =
+                          if (occ.event.isCompleted) Icons.Filled.CheckCircle
+                          else Icons.Filled.RadioButtonUnchecked,
+                        contentDescription = "Toggle task completion",
+                        tint = palette.accent,
+                        modifier = Modifier.size(20.dp),
+                      )
+                    }
+                  } else {
+                    Box(
+                      modifier =
+                        Modifier.width(4.dp)
+                          .fillMaxHeight()
+                          .clip(CircleShape)
+                          .background(palette.accent)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                  }
                   Column(modifier = Modifier.weight(1f)) {
                     Text(
                       text = occ.event.title,
-                      style = MaterialTheme.typography.labelLarge,
+                      style =
+                        MaterialTheme.typography.labelLarge.copy(
+                          textDecoration =
+                            if (occ.event.isCompleted) TextDecoration.LineThrough else null
+                        ),
                       color = palette.onContainerColor(isDark),
                       maxLines = 1,
                       overflow = TextOverflow.Ellipsis,

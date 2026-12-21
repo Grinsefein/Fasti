@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudQueue
+import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sync
@@ -80,6 +81,7 @@ fun CalendarTopBar(
   onToggleMonthPicker: () -> Unit,
   onSelectDate: (DayKey) -> Unit,
   onOpenSearch: () -> Unit,
+  onQuickExportIcs: () -> Unit = {},
   onJumpToToday: () -> Unit,
   onOpenServerSheet: () -> Unit,
   modifier: Modifier = Modifier,
@@ -150,6 +152,17 @@ fun CalendarTopBar(
           Icon(
             imageVector = Icons.Filled.Search,
             contentDescription = stringResource(R.string.cd_search_events),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+
+        IconButton(
+          onClick = onQuickExportIcs,
+          modifier = Modifier.testTag("quick_export_ics_button"),
+        ) {
+          Icon(
+            imageVector = Icons.Filled.FileDownload,
+            contentDescription = stringResource(R.string.cd_quick_export_ics),
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }

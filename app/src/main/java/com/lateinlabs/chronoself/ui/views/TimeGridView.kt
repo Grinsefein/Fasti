@@ -62,15 +62,22 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material3.Icon
+import androidx.compose.material3.minimumInteractiveComponentSize
 import com.lateinlabs.chronoself.data.layout.CalendarLayoutEngine
 import com.lateinlabs.chronoself.data.local.EventEntity
 import com.lateinlabs.chronoself.data.model.DateFormatters
 import com.lateinlabs.chronoself.data.model.DayKey
 import com.lateinlabs.chronoself.data.model.EventType
+import com.lateinlabs.chronoself.data.model.TimeZoneOptions
 import com.lateinlabs.chronoself.data.repository.CalendarRepository
 import com.lateinlabs.chronoself.ui.theme.CalNowRed
 import com.lateinlabs.chronoself.ui.theme.EventColorOption
 import java.util.Calendar
+import java.util.TimeZone
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
@@ -79,6 +86,7 @@ private val DEFAULT_HOUR_HEIGHT: Dp = 56.dp
 private val MIN_HOUR_HEIGHT_DP = 42f
 private val MAX_HOUR_HEIGHT_DP = 96f
 private val TIME_RAIL_WIDTH: Dp = 54.dp
+private val SECONDARY_RAIL_WIDTH: Dp = 42.dp
 
 @Composable
 fun TimeGridView(
@@ -91,6 +99,10 @@ fun TimeGridView(
   onEmptySlotClick: (DayKey, Int) -> Unit,
   onEmptySlotCreateRange: (DayKey, Int, Int) -> Unit = { d, s, _ -> onEmptySlotClick(d, s / 60) },
   onEventRescheduled: (EventEntity, Long, Long) -> Unit = { _, _, _ -> },
+  onToggleTask: (EventEntity) -> Unit = {},
+  showWeekNumbers: Boolean = true,
+  showSecondaryTimeZone: Boolean = false,
+  secondaryTimeZoneId: String = "UTC",
   modifier: Modifier = Modifier,
 ) {
   val anchorDate = remember(daysPerPage, weekStartDay) {
@@ -200,6 +212,23 @@ fun TimeGridView(
     val allDayEvents = remember(occurrences) { occurrences.filter { it.event.isAllDay } }
     val timedEvents = remember(occurrences) { occurrences.filter { !it.event.isAllDay } }
 
+    val totalRailWidth =
+      if (showSecondaryTimeZone) TIME_RAIL_WIDTH + SECONDARY_RAIL_WIDTH else TIME_RAIL_WIDTH
+    val kwNumber =
+      remember(pageDays, weekStartDay) {
+        pageDays.first().plusDays(if (daysPerPage == 7 && weekStartDay == Calendar.MONDAY) 3 else 0)
+          .weekOfYear(weekStartDay)
+      }
+    val refMillis = remember(pageDays) { pageDays.first().epochMillisAt(12, 0) }
+    val primaryZoneCode = remember(refMillis) { TimeZoneOptions.shortZoneCode("", refMillis) }
+    val secondaryZoneCode =
+      remember(secondaryTimeZoneId, refMillis) {
+        TimeZoneOptions.shortZoneCode(secondaryTimeZoneId, refMillis)
+      }
+    val secondaryTz =
+      remember(secondaryTimeZoneId) { TimeZoneOptions.resolveTimeZone(secondaryTimeZoneId) }
+    val localTz = remember { TimeZone.getDefault() }
+
     Column(modifier = Modifier.fillMaxSize().background(gridCanvasColor)) {
       // Expressive Day Header Strip
       Surface(
@@ -215,7 +244,49 @@ fun TimeGridView(
                 .padding(top = 6.dp, bottom = if (allDayEvents.isEmpty()) 8.dp else 4.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
           ) {
-            Spacer(modifier = Modifier.width(TIME_RAIL_WIDTH))
+            // Left header cell showing optional KW badge + dual TZ labels
+            Column(
+              modifier = Modifier.width(totalRailWidth).padding(horizontal = 4.dp),
+              horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+              if (showWeekNumbers) {
+                Surface(
+                  shape = RoundedCornerShape(6.dp),
+                  color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                ) {
+                  Text(
+                    text = "KW $kwNumber",
+                    style =
+                      MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                      ),
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                  )
+                }
+              }
+              if (showSecondaryTimeZone) {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.SpaceEvenly,
+                ) {
+                  Text(
+                    text = secondaryZoneCode,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp, fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                  )
+                  Text(
+                    text = primaryZoneCode,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                  )
+                }
+              }
+            }
             Row(
               modifier = Modifier.weight(1f),
               horizontalArrangement = Arrangement.spacedBy(colGap),
@@ -290,7 +361,7 @@ fun TimeGridView(
               verticalAlignment = Alignment.Top,
             ) {
               Box(
-                modifier = Modifier.width(TIME_RAIL_WIDTH).padding(top = 4.dp),
+                modifier = Modifier.width(totalRailWidth).padding(top = 4.dp),
                 contentAlignment = Alignment.Center,
               ) {
                 Text(
@@ -355,7 +426,50 @@ fun TimeGridView(
             .navigationBarsPadding()
             .padding(top = 6.dp, end = 6.dp, bottom = 92.dp),
       ) {
-        // Hour Labels Rail aligned with top edge of each rounded hour tile
+        // Optional Secondary Time Zone Hour Rail (live DST offset aware)
+        if (showSecondaryTimeZone) {
+          Column(
+            modifier = Modifier.width(SECONDARY_RAIL_WIDTH),
+            verticalArrangement = Arrangement.spacedBy(hourGap),
+          ) {
+            for (hour in 0 until 24) {
+              val secHour =
+                remember(hour, refMillis, secondaryTz, localTz) {
+                  val localCal =
+                    Calendar.getInstance(localTz).apply {
+                      timeInMillis = pageDays.first().epochMillisAt(hour, 0)
+                    }
+                  val secCal =
+                    Calendar.getInstance(secondaryTz).apply {
+                      timeInMillis = localCal.timeInMillis
+                    }
+                  secCal.get(Calendar.HOUR_OF_DAY)
+                }
+              Box(
+                modifier = Modifier.height(hourHeight).fillMaxWidth().padding(end = 4.dp),
+                contentAlignment = Alignment.TopEnd,
+              ) {
+                if (hour > 0) {
+                  Text(
+                    text = String.format(java.util.Locale.US, "%02d", secHour),
+                    style =
+                      MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 10.sp,
+                        fontWeight = if (hour == currentHourOfDay) FontWeight.Bold else FontWeight.Normal,
+                      ),
+                    color =
+                      if (hour == currentHourOfDay) MaterialTheme.colorScheme.primary
+                      else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.offset(y = (-7).dp),
+                  )
+                }
+              }
+            }
+          }
+        }
+
+        // Primary Hour Labels Rail aligned with top edge of each rounded hour tile
         Column(
           modifier = Modifier.width(TIME_RAIL_WIDTH),
           verticalArrangement = Arrangement.spacedBy(hourGap),
@@ -467,13 +581,13 @@ fun TimeGridView(
                           else Modifier
                         )
                         .then(
-                          if (daysPerPage == 1) {
+                          if (daysPerPage <= 3) {
                             Modifier.drawBehind {
                               val midY = size.height / 2f
                               drawLine(
                                 color = halfHourGuideColor,
-                                start = Offset(12.dp.toPx(), midY),
-                                end = Offset(size.width - 12.dp.toPx(), midY),
+                                start = Offset(10.dp.toPx(), midY),
+                                end = Offset(size.width - 10.dp.toPx(), midY),
                                 strokeWidth = 1f,
                                 pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f)),
                               )
@@ -485,13 +599,17 @@ fun TimeGridView(
                 }
               }
 
-              // Event Chips (Tonal Pastel + Rounded Left Accent Pill + Overlap Span + Move/Resize)
+              // Event Chips (Tonal Pastel + Rounded Left Accent Pill + Overlap Separation + Recurring Conflict Indicators)
+              val conflictColor = Color(0xFFD97706)
               packed.forEach { placed ->
                 val occ = placed.payload
                 val ev = occ.event
                 val palette = EventColorOption.fromKey(ev.colorKey)
                 val isDeclined = ev.rsvpStatus.equals("declined", ignoreCase = true)
                 val isNeedsAction = ev.rsvpStatus.equals("needs-action", ignoreCase = true)
+                val isOverlapping = placed.totalColumns > 1
+                val isSeriesOverride = ev.masterId != null || ev.recurrenceIdUtc != null
+                val isOverrideConflict = isSeriesOverride && isOverlapping && !isDeclined
                 val contBefore = occ.startEpochMillis < dayStartMs
                 val contAfter = occ.endEpochMillis > dayEndMs
 
@@ -503,7 +621,7 @@ fun TimeGridView(
                 val baseHeightDp =
                   (placed.height.dp - gapTrim + (hourPitch * (resizeDeltaMin / 60f)))
                     .coerceAtLeast(24.dp)
-                val horizontalInset = if (placed.totalColumns > 1) 1.5.dp else 0.dp
+                val horizontalInset = if (isOverlapping) 2.dp else 0.dp
                 val blockWidth =
                   (colWidth * placed.width.toFloat()) - (horizontalInset * 2)
                 val xOffset = (colWidth * placed.left.toFloat()) + horizontalInset
@@ -515,11 +633,21 @@ fun TimeGridView(
                     bottomStart = if (contAfter) 0.dp else tileCorner,
                     bottomEnd = if (contAfter) 0.dp else tileCorner,
                   )
-                val dashColor = palette.accent
+                val dashColor = if (isOverrideConflict) conflictColor else palette.accent
+                val overlapHaloColor =
+                  if (isDark) MaterialTheme.colorScheme.background
+                  else MaterialTheme.colorScheme.surfaceContainerLowest
 
                 Surface(
                   shape = chipShape,
                   color = if (isDeclined) Color.Transparent else palette.containerColor(isDark),
+                  shadowElevation =
+                    when {
+                      moveDeltaMin != 0 || resizeDeltaMin != 0 -> 4.dp
+                      isOverrideConflict -> 2.dp
+                      isOverlapping -> 1.dp
+                      else -> 0.dp
+                    },
                   modifier =
                     Modifier.offset(x = xOffset, y = baseTopDp)
                       .width(blockWidth.coerceAtLeast(18.dp))
@@ -527,7 +655,9 @@ fun TimeGridView(
                       .then(
                         when {
                           isDeclined -> Modifier.border(1.2.dp, palette.accent, chipShape)
-                          isNeedsAction ->
+                          isOverrideConflict ->
+                            Modifier.border(1.5.dp, conflictColor, chipShape)
+                          isNeedsAction || isSeriesOverride ->
                             Modifier.drawBehind {
                               val r = tileCorner.toPx()
                               drawRoundRect(
@@ -535,11 +665,13 @@ fun TimeGridView(
                                 cornerRadius = CornerRadius(r, r),
                                 style =
                                   Stroke(
-                                    width = 2.5f,
+                                    width = if (isSeriesOverride) 2.2f else 2.5f,
                                     pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 7f)),
                                   ),
                               )
                             }
+                          isOverlapping ->
+                            Modifier.border(1.2.dp, overlapHaloColor, chipShape)
                           else -> Modifier
                         }
                       )
@@ -588,43 +720,115 @@ fun TimeGridView(
                             bottom = 4.dp,
                           ),
                     ) {
-                      Box(
-                        modifier =
-                          Modifier.width(if (daysPerPage == 7) 3.dp else 4.dp)
-                            .fillMaxHeight()
-                            .clip(CircleShape)
-                            .background(palette.accent)
-                      )
+                      if (ev.resolvedEventType() == EventType.TASK) {
+                        Box(
+                          contentAlignment = Alignment.Center,
+                          modifier =
+                            Modifier.minimumInteractiveComponentSize()
+                              .size(20.dp)
+                              .clip(CircleShape)
+                              .clickable {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onToggleTask(ev)
+                              }
+                              .testTag("grid_task_toggle_${ev.id}"),
+                        ) {
+                          Icon(
+                            imageVector =
+                              if (ev.isCompleted) Icons.Filled.CheckCircle
+                              else Icons.Filled.RadioButtonUnchecked,
+                            contentDescription = "Toggle task completion",
+                            tint = palette.accent,
+                            modifier = Modifier.size(if (daysPerPage == 7) 13.dp else 16.dp),
+                          )
+                        }
+                      } else {
+                        Box(
+                          modifier =
+                            Modifier.width(if (daysPerPage == 7) 3.dp else 4.dp)
+                              .fillMaxHeight()
+                              .clip(CircleShape)
+                              .background(if (isOverrideConflict) conflictColor else palette.accent)
+                        )
+                      }
                       Spacer(modifier = Modifier.width(if (daysPerPage == 7) 3.dp else 6.dp))
                       Column(modifier = Modifier.weight(1f)) {
-                        val prefix =
-                          when {
-                            ev.resolvedEventType() == EventType.TASK && ev.isCompleted -> "☑ "
-                            ev.resolvedEventType() == EventType.TASK -> "○ "
-                            contBefore -> "↑ "
-                            else -> ""
-                          }
+                        val prefix = if (contBefore) "↑ " else ""
+                        val isTaskDone = ev.resolvedEventType() == EventType.TASK && ev.isCompleted
                         Text(
                           text = prefix + ev.title,
                           style =
                             MaterialTheme.typography.labelMedium.copy(
                               fontWeight = FontWeight.SemiBold,
                               fontSize = if (daysPerPage == 7) 10.sp else 12.5.sp,
-                              textDecoration = if (isDeclined) TextDecoration.LineThrough else null,
+                              textDecoration =
+                                if (isDeclined || isTaskDone) TextDecoration.LineThrough else null,
                             ),
-                          color = if (isDeclined) palette.accent else palette.onContainerColor(isDark),
-                          maxLines = if (baseHeightDp > 46.dp) 2 else 1,
+                          color =
+                            when {
+                              isDeclined -> palette.accent
+                              isTaskDone -> palette.onContainerColor(isDark).copy(alpha = 0.55f)
+                              else -> palette.onContainerColor(isDark)
+                            },
+                          maxLines = if (baseHeightDp > 46.dp && !isOverrideConflict) 2 else 1,
                           overflow = TextOverflow.Ellipsis,
                         )
                         if (baseHeightDp >= 42.dp && daysPerPage < 7) {
-                          Text(
-                            text =
-                              DateFormatters.formatShortTime(occ.startEpochMillis) +
-                                if (contAfter) " ↓" else "",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = palette.onContainerColor(isDark).copy(alpha = 0.82f),
-                            maxLines = 1,
-                          )
+                          Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                          ) {
+                            Text(
+                              text =
+                                DateFormatters.formatShortTime(occ.startEpochMillis) +
+                                  if (contAfter) " ↓" else "",
+                              style = MaterialTheme.typography.labelSmall,
+                              color = palette.onContainerColor(isDark).copy(alpha = 0.82f),
+                              maxLines = 1,
+                            )
+                            if (isOverrideConflict) {
+                              Surface(
+                                shape = RoundedCornerShape(4.dp),
+                                color = conflictColor.copy(alpha = if (isDark) 0.28f else 0.16f),
+                              ) {
+                                Text(
+                                  text = "Conflict",
+                                  style =
+                                    MaterialTheme.typography.labelSmall.copy(
+                                      fontSize = 9.sp,
+                                      fontWeight = FontWeight.Bold,
+                                    ),
+                                  color = if (isDark) Color(0xFFFCD34D) else Color(0xFF92400E),
+                                  maxLines = 1,
+                                  modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                                )
+                              }
+                            } else if (isSeriesOverride) {
+                              Surface(
+                                shape = RoundedCornerShape(4.dp),
+                                color = palette.accent.copy(alpha = 0.16f),
+                              ) {
+                                Text(
+                                  text = "Edited",
+                                  style =
+                                    MaterialTheme.typography.labelSmall.copy(
+                                      fontSize = 9.sp,
+                                      fontWeight = FontWeight.SemiBold,
+                                    ),
+                                  color = palette.onContainerColor(isDark),
+                                  maxLines = 1,
+                                  modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                                )
+                              }
+                            } else if (ev.isRecurring) {
+                              Text(
+                                text = "↻",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.onContainerColor(isDark).copy(alpha = 0.72f),
+                                maxLines = 1,
+                              )
+                            }
+                          }
                         }
                         if (baseHeightDp >= 68.dp && daysPerPage == 1 && ev.location.isNotBlank()) {
                           Text(
@@ -636,6 +840,17 @@ fun TimeGridView(
                           )
                         }
                       }
+                    }
+
+                    if (daysPerPage == 7 && (isOverrideConflict || isSeriesOverride)) {
+                      Box(
+                        modifier =
+                          Modifier.align(Alignment.TopEnd)
+                            .padding(3.dp)
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(if (isOverrideConflict) conflictColor else palette.accent)
+                      )
                     }
 
                     // Bottom resize drag handle with subtle visual pill grip on taller chips

@@ -23,6 +23,8 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CalendarViewDay
 import androidx.compose.material.icons.filled.CalendarViewWeek
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.EventAvailable
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material.icons.filled.ViewColumn
@@ -68,6 +70,7 @@ fun CalendarDrawerContent(
   activeAccount: AccountProfile? = null,
   showAllAccounts: Boolean = true,
   onSelectViewMode: (CalendarViewMode) -> Unit,
+  onOpenBookings: () -> Unit = {},
   onOpenBin: () -> Unit,
   onToggleCalendar: (CalendarEntity) -> Unit,
   onManageCalendar: (CalendarEntity) -> Unit,
@@ -143,6 +146,7 @@ fun CalendarDrawerContent(
         activeAccount = activeAccount,
         showAllAccounts = showAllAccounts,
         onSelectViewMode = onSelectViewMode,
+        onOpenBookings = onOpenBookings,
         onOpenBin = onOpenBin,
         onToggleCalendar = onToggleCalendar,
         onManageCalendar = onManageCalendar,
@@ -163,6 +167,7 @@ fun CalendarDrawerItems(
   activeAccount: AccountProfile? = null,
   showAllAccounts: Boolean = true,
   onSelectViewMode: (CalendarViewMode) -> Unit,
+  onOpenBookings: () -> Unit = {},
   onOpenBin: () -> Unit,
   onToggleCalendar: (CalendarEntity) -> Unit,
   onManageCalendar: (CalendarEntity) -> Unit,
@@ -177,6 +182,7 @@ fun CalendarDrawerItems(
           CalendarViewMode.THREE_DAY to Icons.Filled.ViewColumn,
           CalendarViewMode.WEEK to Icons.Filled.CalendarViewWeek,
           CalendarViewMode.MONTH to Icons.Filled.CalendarMonth,
+          CalendarViewMode.YEAR to Icons.Filled.GridView,
         )
 
       viewItems.forEach { (mode, icon) ->
@@ -200,6 +206,20 @@ fun CalendarDrawerItems(
       Spacer(modifier = Modifier.height(8.dp))
       HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
       Spacer(modifier = Modifier.height(8.dp))
+
+      NavigationDrawerItem(
+        selected = activeScreen == AppScreen.BOOKINGS,
+        onClick = onOpenBookings,
+        icon = { Icon(imageVector = Icons.Filled.EventAvailable, contentDescription = null) },
+        label = { Text("Booking links", style = MaterialTheme.typography.labelLarge) },
+        colors =
+          NavigationDrawerItemDefaults.colors(
+            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+            selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            selectedTextColor = MaterialTheme.colorScheme.onPrimaryContainer,
+          ),
+        modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp).testTag("drawer_open_bookings"),
+      )
 
       NavigationDrawerItem(
         selected = activeScreen == AppScreen.BIN,

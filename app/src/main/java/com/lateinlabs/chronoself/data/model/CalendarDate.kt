@@ -81,6 +81,17 @@ data class DayKey(val year: Int, val month: Int, val day: Int) : Comparable<DayK
     return Math.round(diff / 86_400_000.0).toInt()
   }
 
+  /**
+   * Week-of-year number aligned to [firstDayOfWeek].
+   * Uses ISO-8601 rules (minimal 4 days in first week) when week starts on Monday.
+   */
+  fun weekOfYear(firstDayOfWeek: Int = Calendar.MONDAY): Int {
+    val cal = toCalendar()
+    cal.firstDayOfWeek = firstDayOfWeek
+    cal.minimalDaysInFirstWeek = if (firstDayOfWeek == Calendar.MONDAY) 4 else 1
+    return cal.get(Calendar.WEEK_OF_YEAR)
+  }
+
   fun toIsoDate(): String = String.format(Locale.US, "%04d-%02d-%02d", year, month, day)
 
   companion object {
@@ -167,6 +178,16 @@ object TimeZoneOptions {
     val hours = totalMin / 60
     val mins = totalMin % 60
     return if (mins == 0) "GMT$sign$hours" else String.format(Locale.US, "GMT%s%d:%02d", sign, hours, mins)
+  }
+
+  fun shortZoneCode(timeZoneId: String, atMillis: Long = System.currentTimeMillis()): String {
+    val tz = resolveTimeZone(timeZoneId)
+    val abbr = tz.getDisplayName(tz.inDaylightTime(java.util.Date(atMillis)), java.util.TimeZone.SHORT, Locale.US)
+    if (!abbr.isNullOrBlank() && abbr.length <= 5 && !abbr.startsWith("GMT")) {
+      return abbr.uppercase(Locale.US)
+    }
+    return shortOffset(tz, atMillis).replace("GMT", "")
+      .ifBlank { "UTC" }
   }
 
   fun epochMillisInZone(

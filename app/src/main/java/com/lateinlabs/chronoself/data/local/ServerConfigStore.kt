@@ -35,6 +35,10 @@ class ServerConfigStore(private val context: Context) {
     val BACKGROUND_SYNC_ENABLED = booleanPreferencesKey("background_sync_enabled")
     val SYNC_INTERVAL_MINUTES = intPreferencesKey("sync_interval_minutes")
     val SHOW_ALL_ACCOUNTS = booleanPreferencesKey("show_all_accounts")
+    val SHOW_WEEK_NUMBERS = booleanPreferencesKey("show_week_numbers")
+    val SHOW_SECONDARY_TZ = booleanPreferencesKey("show_secondary_tz")
+    val SECONDARY_TZ_ID = stringPreferencesKey("secondary_tz_id")
+    val APPOINTMENT_SCHEDULES_JSON = stringPreferencesKey("appointment_schedules_json")
 
     // Legacy v1 keys for automatic seamless migration
     val LEGACY_SERVER_URL = stringPreferencesKey("server_url")
@@ -114,8 +118,18 @@ class ServerConfigStore(private val context: Context) {
         backgroundSyncEnabled = prefs[Keys.BACKGROUND_SYNC_ENABLED] ?: true,
         syncIntervalMinutes = prefs[Keys.SYNC_INTERVAL_MINUTES] ?: 60,
         showAllAccounts = prefs[Keys.SHOW_ALL_ACCOUNTS] ?: true,
+        showWeekNumbers = prefs[Keys.SHOW_WEEK_NUMBERS] ?: true,
+        showSecondaryTimeZone = prefs[Keys.SHOW_SECONDARY_TZ] ?: false,
+        secondaryTimeZoneId = prefs[Keys.SECONDARY_TZ_ID]?.takeIf { it.isNotBlank() } ?: "UTC",
       )
     }
+
+  val appointmentSchedulesJsonFlow: Flow<String?> =
+    context.serverDataStore.data.map { prefs -> prefs[Keys.APPOINTMENT_SCHEDULES_JSON] }
+
+  suspend fun saveAppointmentSchedulesJson(json: String) {
+    context.serverDataStore.edit { prefs -> prefs[Keys.APPOINTMENT_SCHEDULES_JSON] = json }
+  }
 
   suspend fun saveOrSwitchServerAccount(
     accountId: String,
@@ -206,6 +220,9 @@ class ServerConfigStore(private val context: Context) {
           backgroundSyncEnabled = prefs[Keys.BACKGROUND_SYNC_ENABLED] ?: true,
           syncIntervalMinutes = prefs[Keys.SYNC_INTERVAL_MINUTES] ?: 60,
           showAllAccounts = prefs[Keys.SHOW_ALL_ACCOUNTS] ?: true,
+          showWeekNumbers = prefs[Keys.SHOW_WEEK_NUMBERS] ?: true,
+          showSecondaryTimeZone = prefs[Keys.SHOW_SECONDARY_TZ] ?: false,
+          secondaryTimeZoneId = prefs[Keys.SECONDARY_TZ_ID]?.takeIf { it.isNotBlank() } ?: "UTC",
         )
       val next = transform(current)
       prefs[Keys.THEME_MODE] = next.themePreference.name
@@ -218,6 +235,9 @@ class ServerConfigStore(private val context: Context) {
       prefs[Keys.BACKGROUND_SYNC_ENABLED] = next.backgroundSyncEnabled
       prefs[Keys.SYNC_INTERVAL_MINUTES] = next.syncIntervalMinutes.coerceAtLeast(15)
       prefs[Keys.SHOW_ALL_ACCOUNTS] = next.showAllAccounts
+      prefs[Keys.SHOW_WEEK_NUMBERS] = next.showWeekNumbers
+      prefs[Keys.SHOW_SECONDARY_TZ] = next.showSecondaryTimeZone
+      prefs[Keys.SECONDARY_TZ_ID] = next.secondaryTimeZoneId.ifBlank { "UTC" }
     }
   }
 }

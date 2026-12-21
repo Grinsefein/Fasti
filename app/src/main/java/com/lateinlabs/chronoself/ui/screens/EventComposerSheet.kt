@@ -1,6 +1,7 @@
 package com.lateinlabs.chronoself.ui.screens
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -36,13 +37,16 @@ import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notes
 import androidx.compose.material.icons.filled.NotificationsNone
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
@@ -326,11 +330,31 @@ fun EventComposerScreen(
           }
         }
 
-        Text(
-          text = "Event color",
-          style = MaterialTheme.typography.labelLarge,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        val selectedColorOption = remember(draft.colorKey) { EventColorOption.fromKey(draft.colorKey) }
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Text(
+            text = "Event color",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            Box(
+              modifier = Modifier.size(10.dp).clip(CircleShape).background(selectedColorOption.accent)
+            )
+            Text(
+              text = selectedColorOption.displayName,
+              style = MaterialTheme.typography.labelMedium,
+              color = MaterialTheme.colorScheme.onSurface,
+            )
+          }
+        }
         LazyRow(
           contentPadding = PaddingValues(vertical = 2.dp),
           horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -394,6 +418,28 @@ fun EventComposerScreen(
             }
           }
           if (draft.recurrenceRule == RecurrenceRule.MONTHLY) {
+            val ordinalLabel =
+              remember(draft.startDay) {
+                val cal = draft.startDay.toCalendar()
+                val weekInMonth = cal.get(Calendar.DAY_OF_WEEK_IN_MONTH)
+                val ord =
+                  when (weekInMonth) {
+                    1 -> "1st"
+                    2 -> "2nd"
+                    3 -> "3rd"
+                    4 -> "4th"
+                    else -> "${weekInMonth}th"
+                  }
+                val dayName =
+                  cal.getDisplayName(Calendar.DAY_OF_WEEK, Calendar.LONG, Locale.getDefault())
+                    ?: "day"
+                "Tip: ${draft.startDay.shortMonthDay()} is the $ord $dayName of the month."
+              }
+            Text(
+              text = ordinalLabel,
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
               item {
                 FilterChip(
@@ -429,8 +475,20 @@ fun EventComposerScreen(
           Text("Notification", style = MaterialTheme.typography.bodyLarge)
         }
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          items(listOf(0 to "None", 5 to "5 min", 10 to "10 min", 15 to "15 min", 30 to "30 min", 60 to "1 hour")) {
-            (mins, label) ->
+          items(
+            listOf(
+              0 to "None",
+              5 to "5 min",
+              10 to "10 min",
+              15 to "15 min",
+              30 to "30 min",
+              60 to "1 hour",
+              120 to "2 hours",
+              1440 to "1 day",
+              2880 to "2 days",
+              10080 to "1 week",
+            )
+          ) { (mins, label) ->
             FilterChip(
               selected = draft.reminderMinutes == mins,
               onClick = { onUpdate { it.copy(reminderMinutes = mins) } },
@@ -444,6 +502,35 @@ fun EventComposerScreen(
           onValueChange = { loc -> onUpdate { it.copy(location = loc) } },
           label = { Text("Add location") },
           leadingIcon = { Icon(Icons.Filled.LocationOn, contentDescription = null) },
+          trailingIcon =
+            if (draft.location.isNotBlank()) {
+              {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                  IconButton(
+                    onClick = {
+                      val geoUri = Uri.parse("geo:0,0?q=${Uri.encode(draft.location.trim())}")
+                      val mapIntent = Intent(Intent.ACTION_VIEW, geoUri)
+                      runCatching { context.startActivity(mapIntent) }
+                    },
+                    modifier = Modifier.testTag("composer_open_maps_button"),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Filled.OpenInNew,
+                      contentDescription = "Open location in Maps",
+                    )
+                  }
+                  IconButton(
+                    onClick = { onUpdate { it.copy(location = "") } },
+                    modifier = Modifier.testTag("composer_clear_location_button"),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Filled.Close,
+                      contentDescription = "Clear location",
+                    )
+                  }
+                }
+              }
+            } else null,
           singleLine = true,
           shape = RoundedCornerShape(14.dp),
           modifier = Modifier.fillMaxWidth().testTag("composer_location_input"),
@@ -502,21 +589,54 @@ fun EventComposerScreen(
           }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          FilterChip(
-            selected = draft.visibility == "private",
-            onClick = {
-              onUpdate { it.copy(visibility = if (it.visibility == "private") "default" else "private") }
-            },
-            label = { Text("Private") },
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+              imageVector = Icons.Filled.Visibility,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+              text = "Visibility",
+              style = MaterialTheme.typography.labelLarge,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+          LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(listOf("default" to "Default", "private" to "Private", "public" to "Public")) {
+              (value, label) ->
+              FilterChip(
+                selected = draft.visibility == value,
+                onClick = { onUpdate { it.copy(visibility = value) } },
+                label = { Text(label) },
+                leadingIcon =
+                  if (value == "private") {
+                    { Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                  } else null,
+                modifier = Modifier.testTag("composer_visibility_$value"),
+              )
+            }
+          }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          Text(
+            text = "Availability",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
-          FilterChip(
-            selected = draft.transparency == "transparent",
-            onClick = {
-              onUpdate { it.copy(transparency = if (it.transparency == "transparent") "opaque" else "transparent") }
-            },
-            label = { Text("Show as Free") },
-          )
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("opaque" to "Busy", "transparent" to "Free").forEach { (value, label) ->
+              FilterChip(
+                selected = draft.transparency == value,
+                onClick = { onUpdate { it.copy(transparency = value) } },
+                label = { Text(label) },
+                modifier = Modifier.testTag("composer_availability_$value"),
+              )
+            }
+          }
         }
 
         OutlinedTextField(

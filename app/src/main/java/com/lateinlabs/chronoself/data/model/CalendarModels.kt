@@ -9,6 +9,7 @@ enum class AppScreen {
   CALENDAR,
   SETTINGS,
   BIN,
+  BOOKINGS,
 }
 
 enum class CalendarViewMode(val label: String) {
@@ -17,6 +18,7 @@ enum class CalendarViewMode(val label: String) {
   THREE_DAY("3 Day"),
   WEEK("Week"),
   MONTH("Month"),
+  YEAR("Year"),
 }
 
 enum class EventType(val label: String) {

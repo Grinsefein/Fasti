@@ -15,8 +15,11 @@ import com.lateinlabs.chronoself.data.model.SharePermissions
 import com.lateinlabs.chronoself.data.model.ShareRole
 import com.lateinlabs.chronoself.data.model.SyncState
 import com.lateinlabs.chronoself.data.model.TimeZoneOptions
+import com.lateinlabs.chronoself.data.nativecal.DeviceCalendarTarget
+import com.lateinlabs.chronoself.data.nativecal.MoveBackResult
 import com.lateinlabs.chronoself.data.nativecal.NativeCalendarBridge
 import com.lateinlabs.chronoself.data.nativecal.NativeSyncResult
+import com.lateinlabs.chronoself.data.nativecal.RecoveryProgressState
 import com.lateinlabs.chronoself.data.remote.AuthRequest
 import com.lateinlabs.chronoself.data.remote.CalendarDto
 import com.lateinlabs.chronoself.data.remote.ChronoApiService
@@ -68,6 +71,11 @@ class CalendarRepository(
   val activeAccountFlow: Flow<AccountProfile> = configStore.activeAccountFlow
   val serverConfigFlow: Flow<ServerConfig> = configStore.configFlow
   val preferencesFlow: Flow<AppPreferences> = configStore.preferencesFlow
+  val appointmentSchedulesJsonFlow: Flow<String?> = configStore.appointmentSchedulesJsonFlow
+
+  suspend fun saveAppointmentSchedulesJson(json: String) {
+    configStore.saveAppointmentSchedulesJson(json)
+  }
 
   val calendarsFlow: Flow<List<CalendarEntity>> =
     combine(preferencesFlow, activeAccountFlow) { prefs, account ->
@@ -566,9 +574,15 @@ class CalendarRepository(
   }
 
   suspend fun removeAccount(accountId: String) {
+    val allBefore = accountsFlow.first()
+    val target = allBefore.firstOrNull { it.id == accountId }
+    if (target != null) {
+      nativeBridge.removeSystemAccount(target, allBefore)
+    }
     dao.deleteEventsByAccount(accountId)
     dao.deleteCalendarsByAccount(accountId)
     configStore.removeAccount(accountId)
+    syncSystemAccounts()
   }
 
   suspend fun checkHealth(rawUrl: String): Result<HealthResponse> = runCatching {
@@ -598,12 +612,20 @@ class CalendarRepository(
       userEmail = resp.user.email ?: resp.user.username ?: email.trim(),
       userName = resp.user.name.ifBlank { resp.user.username ?: email.trim().substringBefore("@") },
     )
+    syncSystemAccounts()
     syncNow().getOrThrow()
   }
 
   suspend fun setAutoSync(enabled: Boolean) {
     val active = activeAccountFlow.first()
     configStore.setAutoSync(active.id, enabled)
+    syncSystemAccounts()
+  }
+
+  suspend fun syncSystemAccounts(): Int {
+    val accounts = accountsFlow.first()
+    val prefs = preferencesFlow.first()
+    return nativeBridge.syncSystemAccounts(accounts, prefs.nativeSyncEnabled)
   }
 
   suspend fun updatePreferences(transform: (AppPreferences) -> AppPreferences) {
@@ -732,10 +754,52 @@ class CalendarRepository(
     resp.publicSlug
   }
 
+  suspend fun restoreHijackedNativeCalendars(): Int =
+    withContext(Dispatchers.IO) {
+      val active = activeAccountFlow.first()
+      nativeBridge.restoreHijackedDeviceCalendars(active, dao)
+    }
+
+  suspend fun listWritableNativeCalendars(): List<DeviceCalendarTarget> =
+    withContext(Dispatchers.IO) { runCatching { nativeBridge.listWritableNativeCalendars() }.getOrDefault(emptyList()) }
+
+  suspend fun inspectDeviceEventColors(
+    targetNativeCalendarId: Long? = null,
+  ): com.lateinlabs.chronoself.data.nativecal.ColorDiagnosticReport =
+    withContext(Dispatchers.IO) {
+      runCatching { nativeBridge.inspectEventColors(dao, targetNativeCalendarId) }
+        .getOrElse {
+          com.lateinlabs.chronoself.data.nativecal.ColorDiagnosticReport(
+            summary = "Color check failed: ${it.localizedMessage ?: "unknown error"}"
+          )
+        }
+    }
+
+  suspend fun moveStoredDeviceEntriesBackToNative(
+    targetNativeCalendarId: Long? = null,
+    forceReapplyColors: Boolean = false,
+    groupByColorFallback: Boolean = false,
+    onProgress: (RecoveryProgressState) -> Unit = {},
+  ): MoveBackResult =
+    withContext(Dispatchers.IO) {
+      val active = activeAccountFlow.first()
+      nativeBridge.moveStoredDeviceEntriesBackToNative(
+        account = active,
+        dao = dao,
+        targetNativeCalendarId = targetNativeCalendarId,
+        forceReapplyColors = forceReapplyColors,
+        groupByColorFallback = groupByColorFallback,
+        onProgress = onProgress,
+      )
+    }
+
   suspend fun syncWithNativeCalendar(): Result<NativeSyncResult> = runCatching {
     withContext(Dispatchers.IO) {
       val active = activeAccountFlow.first()
-      nativeBridge.reconcile(active, dao)
+      val allAccounts = accountsFlow.first()
+      val prefs = preferencesFlow.first()
+      nativeBridge.syncSystemAccounts(allAccounts, prefs.nativeSyncEnabled)
+      nativeBridge.reconcile(active, dao, allAccounts)
     }
   }
 
@@ -745,11 +809,14 @@ class CalendarRepository(
 
     // Pull external native changes first so they push cleanly
     if (preferencesFlow.first().nativeSyncEnabled && nativeBridge.hasCalendarPermissions()) {
-      withContext(Dispatchers.IO) { nativeBridge.reconcile(active, dao) }
+      val allAccounts = accountsFlow.first()
+      withContext(Dispatchers.IO) { nativeBridge.reconcile(active, dao, allAccounts) }
     }
 
-    val pendingCals = dao.getPendingCalendars(active.id)
-    val pendingEvents = dao.getPendingEvents(active.id)
+    val pendingCals =
+      dao.getPendingCalendars(active.id).filter { !it.id.startsWith("device_") && it.kind != "device" }
+    val pendingEvents =
+      dao.getPendingEvents(active.id).filter { !it.calendarId.startsWith("device_") }
 
     val response =
       api.sync(
@@ -926,8 +993,10 @@ class CalendarRepository(
 
   private suspend fun triggerNativeSyncIfEnabled() {
     if (preferencesFlow.first().nativeSyncEnabled && nativeBridge.hasCalendarPermissions()) {
+      val active = activeAccountFlow.first()
+      val allAccounts = accountsFlow.first()
       withContext(Dispatchers.IO) {
-        nativeBridge.reconcile(activeAccountFlow.first(), dao)
+        nativeBridge.reconcile(active, dao, allAccounts)
       }
     }
   }

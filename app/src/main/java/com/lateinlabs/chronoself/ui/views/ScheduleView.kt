@@ -80,6 +80,8 @@ fun ScheduleView(
   onEventClick: (EventEntity) -> Unit,
   onToggleTask: (EventEntity) -> Unit,
   onDayClick: (DayKey) -> Unit,
+  showWeekNumbers: Boolean = true,
+  weekStartDay: Int = java.util.Calendar.MONDAY,
   modifier: Modifier = Modifier,
 ) {
   val today = remember { DayKey.today() }
@@ -166,6 +168,8 @@ fun ScheduleView(
             day = row.day,
             isToday = row.day == today,
             isSelected = row.day == selectedDate,
+            showKwBadge = showWeekNumbers && row.day.dayOfWeek() == weekStartDay,
+            kwNumber = row.day.weekOfYear(weekStartDay),
             occurrences = row.occurrences,
             onEventClick = onEventClick,
             onToggleTask = onToggleTask,
@@ -220,6 +224,8 @@ private fun ScheduleDayRow(
   day: DayKey,
   isToday: Boolean,
   isSelected: Boolean,
+  showKwBadge: Boolean,
+  kwNumber: Int,
   occurrences: List<EventOccurrence>,
   onEventClick: (EventEntity) -> Unit,
   onToggleTask: (EventEntity) -> Unit,
@@ -269,6 +275,20 @@ private fun ScheduleDayRow(
               else -> MaterialTheme.colorScheme.onSurface
             },
         )
+      }
+      if (showKwBadge) {
+        Spacer(modifier = Modifier.height(3.dp))
+        Surface(
+          shape = RoundedCornerShape(6.dp),
+          color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        ) {
+          Text(
+            text = "KW $kwNumber",
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+          )
+        }
       }
     }
 

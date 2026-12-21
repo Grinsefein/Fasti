@@ -10,6 +10,8 @@ import com.lateinlabs.chronoself.data.local.ServerConfigStore
 import com.lateinlabs.chronoself.data.model.AccountProfile
 import com.lateinlabs.chronoself.data.model.AppPreferences
 import com.lateinlabs.chronoself.data.model.AppScreen
+import com.lateinlabs.chronoself.data.model.AppointmentSchedule
+import com.lateinlabs.chronoself.data.model.AppointmentScheduleCodec
 import com.lateinlabs.chronoself.data.model.CalendarViewMode
 import com.lateinlabs.chronoself.data.model.DayKey
 import com.lateinlabs.chronoself.data.model.EventType
@@ -19,7 +21,10 @@ import com.lateinlabs.chronoself.data.model.SharePermissions
 import com.lateinlabs.chronoself.data.model.ShareRole
 import com.lateinlabs.chronoself.data.model.SyncStatus
 import com.lateinlabs.chronoself.data.model.toServerConfig
+import com.lateinlabs.chronoself.data.nativecal.ColorDiagnosticReport
+import com.lateinlabs.chronoself.data.nativecal.DeviceCalendarTarget
 import com.lateinlabs.chronoself.data.nativecal.NativeCalendarBridge
+import com.lateinlabs.chronoself.data.nativecal.RecoveryProgressState
 import com.lateinlabs.chronoself.data.remote.ChronoApiService
 import com.lateinlabs.chronoself.data.remote.CreateShareLinkRequest
 import com.lateinlabs.chronoself.data.remote.ShareEntryDto
@@ -37,11 +42,17 @@ import com.lateinlabs.chronoself.data.sync.BackgroundSyncScheduler
 import com.lateinlabs.chronoself.widget.AgendaWidgetProvider
 import com.lateinlabs.chronoself.widget.MonthWidgetProvider
 import java.util.Calendar
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -50,6 +61,12 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
 
   private val repository: CalendarRepository
   private val nativeBridge = NativeCalendarBridge(application)
+  private var recoveryJob: Job? = null
+  private var nativeSyncDebounceJob: Job? = null
+  private val _recoveryProgress = MutableStateFlow(RecoveryProgressState())
+  val recoveryProgress: StateFlow<RecoveryProgressState> = _recoveryProgress.asStateFlow()
+  private val _colorDiagnostic = MutableStateFlow<ColorDiagnosticReport?>(null)
+  private val _isInspectingColors = MutableStateFlow(false)
 
   private val _currentScreen = MutableStateFlow(AppScreen.CALENDAR)
   private val _selectedDate = MutableStateFlow(DayKey.today())
@@ -88,12 +105,26 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
       AgendaWidgetProvider.refreshAll(application)
       MonthWidgetProvider.refreshAll(application)
 
+      repository.syncSystemAccounts()
       val hasPerm = nativeBridge.hasCalendarPermissions()
       _syncUiState.update { it.copy(hasNativeCalendarPermissions = hasPerm) }
       if (hasPerm) {
-        nativeBridge.registerObserver { syncNativeNow() }
+        val restored = repository.restoreHijackedNativeCalendars()
+        if (restored > 0) {
+          _snackbarMessage.value =
+            "Restored $restored on-device calendar(s) back to your local Calendar app."
+          _syncUiState.update {
+            it.copy(
+              nativeSyncSummary =
+                "Restored $restored on-device calendar(s) back to your local Calendar app."
+            )
+          }
+        }
         if (prefs.nativeSyncEnabled) {
+          nativeBridge.registerObserver { scheduleDebouncedNativeSync() }
           repository.syncWithNativeCalendar()
+        } else {
+          nativeBridge.unregisterObserver()
         }
       }
     }
@@ -137,8 +168,20 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
     }
 
   private val secondaryDataFlow =
-    combine(repository.deletedEventsFlow, repository.pendingCountFlow) { deleted, pending ->
-      deleted to pending
+    combine(
+      repository.deletedEventsFlow,
+      repository.pendingCountFlow,
+      repository.appointmentSchedulesJsonFlow,
+      _colorDiagnostic,
+      _isInspectingColors,
+    ) { deleted, pending, schedulesJson, diag, inspecting ->
+      SecondaryTuple(
+        deletedEvents = deleted,
+        pendingCount = pending,
+        schedules = AppointmentScheduleCodec.decode(schedulesJson),
+        colorDiagnostic = diag,
+        isInspectingColors = inspecting,
+      )
     }
 
   val uiState: StateFlow<CalendarUiState> =
@@ -147,7 +190,9 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
         nav,
         modal,
         syncUi,
-        (deletedEvents, pending) ->
+        secondary ->
+        val deletedEvents = secondary.deletedEvents
+        val pending = secondary.pendingCount
         val visibleCalIds = data.calendars.filter { it.isVisible }.map { it.id }.toSet()
         val visibleEvents = data.events.filter { it.calendarId in visibleCalIds }
         val detailEvent = modal.detailId?.let { id -> data.events.firstOrNull { it.id == id } }
@@ -194,6 +239,10 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
           shareError = modal.shareState.error,
           hasNativeCalendarPermissions = syncUi.hasNativeCalendarPermissions,
           nativeSyncSummary = syncUi.nativeSyncSummary,
+          recoveryProgress = syncUi.recoveryProgress,
+          colorDiagnostic = secondary.colorDiagnostic,
+          isInspectingColors = secondary.isInspectingColors,
+          appointmentSchedules = secondary.schedules,
           isTestingHealth = syncUi.isTestingHealth,
           healthCheckResult = syncUi.healthResult,
           authError = syncUi.authError,
@@ -201,6 +250,7 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
           snackbarMessage = modal.snack,
         )
       }
+      .flowOn(Dispatchers.Default)
       .stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
@@ -565,17 +615,25 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
     }
   }
 
-  fun openNewDraftAtTime(day: DayKey, startMinutes: Int, endMinutes: Int) {
+  fun openNewDraftAtTime(
+    day: DayKey,
+    startMinutes: Int,
+    endMinutes: Int,
+    type: EventType = EventType.EVENT,
+  ) {
     val sH = (startMinutes / 60).coerceIn(0, 23)
     val sM = (startMinutes % 60).coerceIn(0, 59)
     val safeEnd = endMinutes.coerceAtLeast(startMinutes + 30).coerceAtMost(23 * 60 + 59)
     val eH = (safeEnd / 60).coerceIn(0, 23)
     val eM = (safeEnd % 60).coerceIn(0, 59)
     val editableCals = uiState.value.calendars.filter { it.canCreate }
-    val defaultCal = editableCals.firstOrNull { it.isDefault } ?: editableCals.firstOrNull()
+    val defaultCal =
+      editableCals.firstOrNull {
+        if (type == EventType.TASK) it.name.contains("Task", ignoreCase = true) else it.isDefault
+      } ?: editableCals.firstOrNull()
     _composerDraft.value =
       EventDraft(
-        eventType = EventType.EVENT,
+        eventType = type,
         calendarId = defaultCal?.id ?: "cal-personal",
         colorKey = defaultCal?.colorKey ?: "peacock",
         startDay = day,
@@ -586,6 +644,30 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
         endMinute = eM,
         reminderMinutes = uiState.value.preferences.defaultReminderMinutes,
       )
+  }
+
+  fun scheduleTaskIntoSlot(
+    task: EventEntity,
+    day: DayKey,
+    startMinutes: Int,
+    durationMinutes: Int = 30,
+  ) {
+    val startMillis = day.epochMillisAt((startMinutes / 60).coerceIn(0, 23), (startMinutes % 60).coerceIn(0, 59))
+    val endMillis = startMillis + durationMinutes.coerceAtLeast(15) * 60_000L
+    viewModelScope.launch {
+      repository.saveEvent(
+        task.copy(
+          isAllDay = false,
+          startEpochMillis = startMillis,
+          endEpochMillis = endMillis,
+          startDate = null,
+          endDate = null,
+          sequence = task.sequence + 1,
+        )
+      )
+      refreshSideEffects()
+      _snackbarMessage.value = "Scheduled \"${task.title}\" for ${day.shortMonthDay()}"
+    }
   }
 
   fun importIcsUri(uri: Uri, targetCalendarId: String?) {
@@ -967,6 +1049,14 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
             if (prefs.showAllAccounts) "Showing calendars from all registered accounts"
             else "Showing only active account's calendars"
         }
+        oldPrefs.nativeSyncEnabled != prefs.nativeSyncEnabled -> {
+          repository.syncSystemAccounts()
+          if (prefs.nativeSyncEnabled && nativeBridge.hasCalendarPermissions()) {
+            nativeBridge.registerObserver { scheduleDebouncedNativeSync() }
+          } else {
+            nativeBridge.unregisterObserver()
+          }
+        }
       }
     }
   }
@@ -974,17 +1064,172 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
   fun onNativePermissionResult(granted: Boolean) {
     _syncUiState.update { it.copy(hasNativeCalendarPermissions = granted) }
     if (granted) {
-      nativeBridge.registerObserver { syncNativeNow() }
+      viewModelScope.launch {
+        val restored = repository.restoreHijackedNativeCalendars()
+        if (restored > 0) {
+          val msg = "Restored $restored on-device calendar(s) back to your local Calendar app."
+          _snackbarMessage.value = msg
+          _syncUiState.update { it.copy(nativeSyncSummary = msg) }
+        }
+        if (repository.preferencesFlow.first().nativeSyncEnabled) {
+          nativeBridge.registerObserver { scheduleDebouncedNativeSync() }
+        }
+      }
+    } else {
+      nativeBridge.unregisterObserver()
+    }
+  }
+
+  suspend fun loadWritableNativeCalendars(): List<DeviceCalendarTarget> =
+    repository.listWritableNativeCalendars()
+
+  private fun scheduleDebouncedNativeSync() {
+    if (recoveryJob?.isActive == true) return
+    nativeSyncDebounceJob?.cancel()
+    nativeSyncDebounceJob =
+      viewModelScope.launch {
+        delay(2500L)
+        if (recoveryJob?.isActive != true) {
+          syncNativeNow()
+        }
+      }
+  }
+
+  fun inspectDeviceColors(targetNativeCalendarId: Long? = null) {
+    if (!nativeBridge.hasCalendarPermissions()) {
+      _snackbarMessage.value = "Grant calendar permissions in Settings first."
+      return
+    }
+    if (_isInspectingColors.value) return
+    viewModelScope.launch {
+      _isInspectingColors.value = true
+      try {
+        _colorDiagnostic.value = repository.inspectDeviceEventColors(targetNativeCalendarId)
+      } finally {
+        _isInspectingColors.value = false
+      }
+    }
+  }
+
+  fun moveEntriesBackToNativeCalendar(
+    targetNativeCalendarId: Long? = null,
+    forceReapplyColors: Boolean = true,
+    groupByColorFallback: Boolean = false,
+  ) {
+    if (!nativeBridge.hasCalendarPermissions()) {
+      _snackbarMessage.value = "Grant calendar permissions in Settings first."
+      return
+    }
+    if (recoveryJob?.isActive == true) return
+    nativeSyncDebounceJob?.cancel()
+    _recoveryProgress.value =
+      RecoveryProgressState(isRunning = true, phase = "Starting recovery…")
+    recoveryJob =
+      viewModelScope.launch {
+        try {
+          val res =
+            repository.moveStoredDeviceEntriesBackToNative(
+              targetNativeCalendarId = targetNativeCalendarId,
+              forceReapplyColors = forceReapplyColors,
+              groupByColorFallback = groupByColorFallback,
+            ) { progress ->
+              _recoveryProgress.value = progress
+            }
+          val latest = _recoveryProgress.value
+          if (latest.isError) {
+            val msg = latest.errorMessage ?: "Recovery failed."
+            _syncUiState.update { it.copy(nativeSyncSummary = msg) }
+            _snackbarMessage.value = msg
+          } else {
+            val parts = mutableListOf<String>()
+            if (res.restoredCalendars > 0) parts += "restored ${res.restoredCalendars} calendar(s)"
+            if (res.fallbackCalendarsCreated > 0) {
+              parts += "created ${res.fallbackCalendarsCreated} color sub-calendar(s)"
+            }
+            if (res.movedEvents > 0) {
+              parts += "copied ${res.movedEvents} event(s) to ${res.targetCalendarName}"
+            }
+            if (res.colorsUpdated > 0) parts += "updated colors on ${res.colorsUpdated}"
+            if (res.colorsFailedWrite > 0) parts += "${res.colorsFailedWrite} color write(s) rejected"
+            if (res.skippedDuplicates > 0) parts += "${res.skippedDuplicates} already present"
+            if (res.failedEvents > 0) parts += "${res.failedEvents} failed"
+            val msg =
+              if (parts.isEmpty()) "No stored on-device events needed recovery."
+              else "Recovery complete: ${parts.joinToString(", ")}."
+            if (latest.isRunning) {
+              _recoveryProgress.value =
+                latest.copy(isRunning = false, isFinished = true, phase = "Recovery complete")
+            }
+            _syncUiState.update { it.copy(nativeSyncSummary = msg) }
+            _snackbarMessage.value = msg
+          }
+        } catch (_: CancellationException) {
+          val prev = _recoveryProgress.value
+          val msg =
+            "Recovery cancelled after ${prev.processed} / ${prev.total} (${prev.movedEvents} copied)."
+          _recoveryProgress.value =
+            prev.copy(
+              isRunning = false,
+              isCancelled = true,
+              isFinished = false,
+              isError = false,
+              phase = "Cancelled",
+            )
+          _syncUiState.update { it.copy(nativeSyncSummary = msg) }
+          _snackbarMessage.value = msg
+        } catch (err: Exception) {
+          val prev = _recoveryProgress.value
+          val detail = err.localizedMessage ?: "Unknown error"
+          val msg = "Recovery failed: $detail"
+          _recoveryProgress.value =
+            prev.copy(
+              isRunning = false,
+              isError = true,
+              phase = "Failed",
+              errorMessage = detail,
+            )
+          _syncUiState.update { it.copy(nativeSyncSummary = msg) }
+          _snackbarMessage.value = msg
+        }
+      }
+  }
+
+  fun cancelRecovery() {
+    recoveryJob?.cancel()
+  }
+
+  fun clearRecoveryProgress() {
+    if (recoveryJob?.isActive != true) {
+      _recoveryProgress.value = RecoveryProgressState()
+    }
+  }
+
+  fun restoreDeviceCalendarsNow() {
+    if (!nativeBridge.hasCalendarPermissions()) return
+    viewModelScope.launch {
+      val restored = repository.restoreHijackedNativeCalendars()
+      val msg =
+        if (restored > 0) {
+          "Restored $restored on-device calendar(s) back to your local Calendar app."
+        } else {
+          "All on-device calendars are intact (none needed restoration)."
+        }
+      _syncUiState.update { it.copy(nativeSyncSummary = msg) }
+      _snackbarMessage.value = msg
     }
   }
 
   fun syncNativeNow() {
-    if (!nativeBridge.hasCalendarPermissions()) return
+    if (!nativeBridge.hasCalendarPermissions() || recoveryJob?.isActive == true) return
     viewModelScope.launch {
       repository
         .syncWithNativeCalendar()
         .onSuccess { res ->
-          val msg = "Native sync: ${res.pushedToNative} pushed, ${res.importedFromNative} imported"
+          val restoredSuffix =
+            if (res.restoredDeviceCalendars > 0) ", ${res.restoredDeviceCalendars} restored"
+            else ""
+          val msg =
+            "Native sync: ${res.pushedToNative} pushed, ${res.importedFromNative} imported$restoredSuffix"
           _syncUiState.update { it.copy(nativeSyncSummary = msg) }
         }
         .onFailure { err ->
@@ -1091,6 +1336,39 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
     }
   }
 
+  fun saveAppointmentSchedule(schedule: AppointmentSchedule) {
+    viewModelScope.launch {
+      val current =
+        AppointmentScheduleCodec.decode(repository.appointmentSchedulesJsonFlow.first()).toMutableList()
+      val updated = schedule.copy(updatedAt = System.currentTimeMillis())
+      val idx = current.indexOfFirst { it.id == updated.id }
+      if (idx >= 0) current[idx] = updated else current.add(0, updated)
+      repository.saveAppointmentSchedulesJson(AppointmentScheduleCodec.encode(current))
+      _snackbarMessage.value = "Saved booking schedule \"${updated.title}\""
+    }
+  }
+
+  fun toggleAppointmentScheduleActive(scheduleId: String) {
+    viewModelScope.launch {
+      val current =
+        AppointmentScheduleCodec.decode(repository.appointmentSchedulesJsonFlow.first()).map {
+          if (it.id == scheduleId) it.copy(isActive = !it.isActive, updatedAt = System.currentTimeMillis())
+          else it
+        }
+      repository.saveAppointmentSchedulesJson(AppointmentScheduleCodec.encode(current))
+    }
+  }
+
+  fun deleteAppointmentSchedule(scheduleId: String) {
+    viewModelScope.launch {
+      val current =
+        AppointmentScheduleCodec.decode(repository.appointmentSchedulesJsonFlow.first())
+          .filterNot { it.id == scheduleId }
+      repository.saveAppointmentSchedulesJson(AppointmentScheduleCodec.encode(current))
+      _snackbarMessage.value = "Booking schedule deleted"
+    }
+  }
+
   fun showMessage(message: String) {
     _snackbarMessage.value = message
   }
@@ -1099,6 +1377,14 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
     _snackbarMessage.value = null
   }
 }
+
+private data class SecondaryTuple(
+  val deletedEvents: List<EventEntity>,
+  val pendingCount: Int,
+  val schedules: List<AppointmentSchedule>,
+  val colorDiagnostic: ColorDiagnosticReport?,
+  val isInspectingColors: Boolean,
+)
 
 private data class DataTuple(
   val accounts: List<AccountProfile>,
@@ -1142,6 +1428,7 @@ private data class SyncUiTuple(
   val syncError: String? = null,
   val hasNativeCalendarPermissions: Boolean = false,
   val nativeSyncSummary: String? = null,
+  val recoveryProgress: RecoveryProgressState = RecoveryProgressState(),
   val isTestingHealth: Boolean = false,
   val healthResult: String? = null,
   val authError: String? = null,

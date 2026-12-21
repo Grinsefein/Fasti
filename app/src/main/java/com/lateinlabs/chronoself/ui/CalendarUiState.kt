@@ -10,6 +10,7 @@ import com.lateinlabs.chronoself.data.local.ServerConfigStore
 import com.lateinlabs.chronoself.data.model.AccountProfile
 import com.lateinlabs.chronoself.data.model.AppPreferences
 import com.lateinlabs.chronoself.data.model.AppScreen
+import com.lateinlabs.chronoself.data.model.AppointmentSchedule
 import com.lateinlabs.chronoself.data.model.CalendarViewMode
 import com.lateinlabs.chronoself.data.model.DayKey
 import com.lateinlabs.chronoself.data.model.EventType
@@ -19,7 +20,9 @@ import com.lateinlabs.chronoself.data.model.SharePermissions
 import com.lateinlabs.chronoself.data.model.ShareRole
 import com.lateinlabs.chronoself.data.model.SyncStatus
 import com.lateinlabs.chronoself.data.model.toServerConfig
+import com.lateinlabs.chronoself.data.nativecal.ColorDiagnosticReport
 import com.lateinlabs.chronoself.data.nativecal.NativeCalendarBridge
+import com.lateinlabs.chronoself.data.nativecal.RecoveryProgressState
 import com.lateinlabs.chronoself.data.remote.ChronoApiService
 import com.lateinlabs.chronoself.data.remote.CreateShareLinkRequest
 import com.lateinlabs.chronoself.data.remote.ShareEntryDto
@@ -120,6 +123,10 @@ data class CalendarUiState(
   val shareError: String? = null,
   val hasNativeCalendarPermissions: Boolean = false,
   val nativeSyncSummary: String? = null,
+  val recoveryProgress: RecoveryProgressState = RecoveryProgressState(),
+  val colorDiagnostic: ColorDiagnosticReport? = null,
+  val isInspectingColors: Boolean = false,
+  val appointmentSchedules: List<AppointmentSchedule> = emptyList(),
   val isTestingHealth: Boolean = false,
   val healthCheckResult: String? = null,
   val authError: String? = null,

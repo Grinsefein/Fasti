@@ -12,6 +12,7 @@
     <string name="cd_edit_event">Edit event</string>
     <string name="cd_delete_event">Delete event</string>
     <string name="cd_sync_now">Sync now</string>
+    <string name="cd_quick_export_ics">Quick export calendars to ICS</string>
     <string name="cd_month_banner">Monthly illustration</string>
     <string name="cd_event_attachment">Event image attachment</string>
     <string name="view_schedule">Schedule</string>

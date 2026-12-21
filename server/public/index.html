@@ -340,8 +340,15 @@
     .tg-chip.needs-action { border-style: dashed; border-top-color: var(--accent); border-right-color: var(--accent); border-bottom-color: var(--accent); border-left-style: solid; }
     .tg-chip.cont-before { border-top-left-radius: 0; border-top-right-radius: 0; }
     .tg-chip.cont-after { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+    .tg-chip.overlapping { box-shadow: 0 0 0 1.5px var(--surface), 0 2px 6px rgba(0, 0, 0, 0.12); }
+    .tg-chip.override { border-style: dashed; border-top-color: var(--accent); border-right-color: var(--accent); border-bottom-color: var(--accent); border-left-style: solid; }
+    .tg-chip.override-conflict { border: 1.5px solid #d97706; border-left: 3.5px solid #d97706; box-shadow: 0 0 0 1.5px var(--surface), 0 2px 8px rgba(217, 119, 6, 0.24); }
+    .tg-chip-badge { display: inline-flex; align-items: center; padding: 0 4px; border-radius: 4px; font-size: 9px; font-weight: 700; line-height: 1.4; flex-shrink: 0; background: rgba(0,0,0,0.08); color: var(--chip-fg); }
+    .tg-chip-badge.conflict { background: rgba(217, 119, 6, 0.18); color: #92400e; }
+    [data-theme="dark"] .tg-chip-badge { background: rgba(255,255,255,0.14); }
+    [data-theme="dark"] .tg-chip-badge.conflict { background: rgba(217, 119, 6, 0.30); color: #fcd34d; }
     .tg-chip-title { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 4px; }
-    .tg-chip-time { font-size: 10px; opacity: 0.85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .tg-chip-time { font-size: 10px; opacity: 0.85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 4px; }
     .tg-resize-handle { position: absolute; left: 0; right: 0; bottom: 0; height: 7px; cursor: ns-resize; }
     .tg-ghost {
       position: absolute; left: 2px; right: 2px; pointer-events: none; z-index: 18;
@@ -498,6 +505,7 @@
         <option value="schedule">Schedule</option>
         <option value="bin">Bin</option>
       </select>
+      <button class="icon-btn" title="Quick export all calendars (.ics)" aria-label="Quick export all calendars to ICS" onclick="exportAllCalendarsIcs()">↓</button>
       <button class="icon-btn" title="Import / Export .ics" onclick="openIcsModal('feed')">⇄</button>
       <button class="icon-btn" title="Toggle theme" onclick="toggleTheme(event)">◐</button>
       <button class="icon-btn" title="Keyboard shortcuts (?)" onclick="openShortcutsModal()">?</button>
@@ -1533,18 +1541,30 @@
           const ev = p.ev;
           const c = chipColors(ev.colorKey);
           const rsvp = myRsvpFor(ev);
+          const isOverlapping = (p.totalColumns || 1) > 1;
+          const isOverride = Boolean(ev.isOverride || ev.masterId);
+          const isOverrideConflict = isOverride && isOverlapping && rsvp !== 'declined';
           const cls = ['tg-chip'];
           if (rsvp === 'declined') cls.push('declined');
           if (rsvp === 'needs-action') cls.push('needs-action');
+          if (isOverlapping) cls.push('overlapping');
+          if (isOverrideConflict) cls.push('override-conflict');
+          else if (isOverride) cls.push('override');
           if (p.continuesBefore) cls.push('cont-before');
           if (p.continuesAfter) cls.push('cont-after');
           const taskPrefix = ev.eventType === 'TASK' ? (ev.isCompleted ? '☑ ' : '○ ') : '';
-          const ovPrefix = ev.isOverride ? '≠ ' : '';
-          const ovTitle = ev.isOverride ? `${ev.title} (Modified occurrence)` : ev.title;
+          const ovPrefix = isOverride ? '≠ ' : '';
+          const ovTitle = isOverrideConflict
+            ? `${ev.title} (Modified occurrence — overlaps another event)`
+            : isOverride ? `${ev.title} (Modified occurrence)` : ev.title;
+          const badgeHtml = isOverrideConflict
+            ? `<span class="tg-chip-badge conflict">Conflict</span>`
+            : (isOverride ? `<span class="tg-chip-badge">Edited</span>` : '');
+          const gapPx = isOverlapping ? 2 : 1;
           return `<div class="${cls.join(' ')}" data-ev-id="${esc(ev.id)}" data-inst="${eventInstanceUtc(ev)}" data-day="${iso}" title="${esc(ovTitle)}"
-            style="top:${p.top}px;height:${p.height}px;left:calc(${p.left * 100}% + 1px);width:calc(${p.width * 100}% - 3px);--accent:${c.accent};--chip-bg:${c.bg};--chip-fg:${c.fg};z-index:${2 + p.column};">
-            <div class="tg-chip-title">${taskPrefix}${ovPrefix}${esc(ev.title)}</div>
-            ${p.height >= 34 ? `<div class="tg-chip-time">${p.continuesBefore ? '↑ ' : ''}${fmtTime(ev.startEpochMillis)} – ${fmtTime(ev.endEpochMillis)}${p.continuesAfter ? ' ↓' : ''}</div>` : ''}
+            style="top:${p.top}px;height:${p.height}px;left:calc(${p.left * 100}% + ${gapPx}px);width:calc(${p.width * 100}% - ${gapPx * 2 + 1}px);--accent:${c.accent};--chip-bg:${c.bg};--chip-fg:${c.fg};z-index:${(isOverrideConflict ? 5 : 2) + p.column};">
+            <div class="tg-chip-title">${taskPrefix}${ovPrefix}<span style="overflow:hidden;text-overflow:ellipsis;">${esc(ev.title)}</span>${p.height < 34 ? badgeHtml : ''}</div>
+            ${p.height >= 34 ? `<div class="tg-chip-time"><span>${p.continuesBefore ? '↑ ' : ''}${fmtTime(ev.startEpochMillis)} – ${fmtTime(ev.endEpochMillis)}${p.continuesAfter ? ' ↓' : ''}</span>${badgeHtml}</div>` : ''}
             <div class="tg-resize-handle" data-resize="1"></div>
           </div>`;
         }).join('');

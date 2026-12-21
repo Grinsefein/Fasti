@@ -58,6 +58,9 @@ data class AppPreferences(
   val backgroundSyncEnabled: Boolean = true,
   val syncIntervalMinutes: Int = 60,
   val showAllAccounts: Boolean = true,
+  val showWeekNumbers: Boolean = true,
+  val showSecondaryTimeZone: Boolean = false,
+  val secondaryTimeZoneId: String = "UTC",
 )
 
 data class ServerConfig(

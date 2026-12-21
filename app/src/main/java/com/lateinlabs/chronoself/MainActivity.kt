@@ -36,6 +36,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -43,6 +45,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Scaffold
@@ -58,15 +61,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.lateinlabs.chronoself.data.model.AppScreen
 import com.lateinlabs.chronoself.data.model.CalendarViewMode
+import com.lateinlabs.chronoself.data.model.DayKey
 import com.lateinlabs.chronoself.data.model.EventType
 import com.lateinlabs.chronoself.data.model.ThemePreference
 import com.lateinlabs.chronoself.data.notifications.ReminderReceiver
+import com.lateinlabs.chronoself.data.account.ChronoAuthenticatorService
 import com.lateinlabs.chronoself.ui.CalendarUiState
 import com.lateinlabs.chronoself.ui.CalendarViewModel
 import com.lateinlabs.chronoself.ui.components.AccountSwitcherDialog
@@ -75,9 +82,13 @@ import com.lateinlabs.chronoself.ui.components.CalendarDrawerItems
 import com.lateinlabs.chronoself.ui.components.CalendarTopBar
 import com.lateinlabs.chronoself.ui.components.CreateCalendarDialog
 import com.lateinlabs.chronoself.ui.components.ExpressiveSpeedDialFab
+import com.lateinlabs.chronoself.data.nativecal.DeviceCalendarTarget
 import com.lateinlabs.chronoself.ui.components.InlineMonthPicker
+import com.lateinlabs.chronoself.ui.components.QuickSlotActionDialog
+import com.lateinlabs.chronoself.ui.components.RecoverDeviceEventsDialog
 import com.lateinlabs.chronoself.ui.components.ThemeRevealHost
 import com.lateinlabs.chronoself.ui.screens.BinScreen
+import com.lateinlabs.chronoself.ui.screens.BookingSchedulesScreen
 import com.lateinlabs.chronoself.ui.screens.EventComposerScreen
 import com.lateinlabs.chronoself.ui.screens.EventDetailContent
 import com.lateinlabs.chronoself.ui.screens.EventDetailSheet
@@ -88,6 +99,7 @@ import com.lateinlabs.chronoself.ui.theme.ChronoSelfTheme
 import com.lateinlabs.chronoself.ui.views.MonthGridView
 import com.lateinlabs.chronoself.ui.views.ScheduleView
 import com.lateinlabs.chronoself.ui.views.TimeGridView
+import com.lateinlabs.chronoself.ui.views.YearGridView
 import com.lateinlabs.chronoself.widget.AgendaWidgetProvider
 import kotlinx.coroutines.launch
 
@@ -97,6 +109,8 @@ class MainActivity : ComponentActivity() {
     enableEdgeToEdge()
     val launchEventId = intent?.getStringExtra(ReminderReceiver.EXTRA_OPEN_EVENT_ID)
     val launchQuickAdd = intent?.getBooleanExtra(AgendaWidgetProvider.EXTRA_QUICK_ADD, false) == true
+    val launchAccountDialog =
+      intent?.getBooleanExtra(ChronoAuthenticatorService.EXTRA_OPEN_ACCOUNT_DIALOG, false) == true
     val incomingIcsUri: Uri? =
       when (intent?.action) {
         Intent.ACTION_VIEW -> intent.data
@@ -114,11 +128,13 @@ class MainActivity : ComponentActivity() {
       val vm: CalendarViewModel = viewModel()
       val state by vm.uiState.collectAsStateWithLifecycle()
       var pendingIcsImport by remember(incomingIcsUri) { mutableStateOf(incomingIcsUri) }
-      LaunchedEffect(launchEventId, launchQuickAdd) {
+      LaunchedEffect(launchEventId, launchQuickAdd, launchAccountDialog) {
         if (!launchEventId.isNullOrBlank()) {
           vm.openEventDetailById(launchEventId)
         } else if (launchQuickAdd) {
           vm.openNewDraft(EventType.EVENT)
+        } else if (launchAccountDialog) {
+          vm.openAccountDialog()
         }
       }
       val darkTheme =
@@ -216,6 +232,7 @@ fun ChronoSelfApp(viewModel: CalendarViewModel = viewModel()) {
               activeAccount = state.activeAccount,
               showAllAccounts = state.preferences.showAllAccounts,
               onSelectViewMode = viewModel::setViewMode,
+              onOpenBookings = { viewModel.navigateTo(AppScreen.BOOKINGS) },
               onOpenBin = { viewModel.navigateTo(AppScreen.BIN) },
               onToggleCalendar = viewModel::toggleCalendarVisibility,
               onManageCalendar = viewModel::openShareCalendar,
@@ -290,6 +307,10 @@ fun ChronoSelfApp(viewModel: CalendarViewModel = viewModel()) {
               viewModel.setViewMode(mode)
               scope.launch { drawerState.close() }
             },
+            onOpenBookings = {
+              scope.launch { drawerState.close() }
+              viewModel.navigateTo(AppScreen.BOOKINGS)
+            },
             onOpenBin = {
               scope.launch { drawerState.close() }
               viewModel.navigateTo(AppScreen.BIN)
@@ -341,6 +362,25 @@ fun ChronoSelfApp(viewModel: CalendarViewModel = viewModel()) {
                 onUpdatePreferences = viewModel::updatePreferences,
                 onPermissionResult = viewModel::onNativePermissionResult,
                 onSyncNativeNow = viewModel::syncNativeNow,
+                onRestoreDeviceCalendars = viewModel::restoreDeviceCalendarsNow,
+                recoverableDeviceEventCount =
+                  remember(state.calendars, state.allEvents) {
+                    val devIds =
+                      state.calendars
+                        .filter { it.id.startsWith("device_") || it.kind == "device" }
+                        .map { it.id }
+                        .toSet()
+                    state.allEvents.count { it.deletedAt == null && it.calendarId in devIds }
+                  },
+                recoveryProgress = viewModel.recoveryProgress.collectAsStateWithLifecycle().value,
+                colorDiagnostic = state.colorDiagnostic,
+                isInspectingColors = state.isInspectingColors,
+                onInspectColors = viewModel::inspectDeviceColors,
+                onLoadWritableNativeCalendars = viewModel::loadWritableNativeCalendars,
+                onMoveBackToNativeCalendar = viewModel::moveEntriesBackToNativeCalendar,
+                onCancelRecovery = viewModel::cancelRecovery,
+                onClearRecoveryProgress = viewModel::clearRecoveryProgress,
+                onOpenBookings = { viewModel.navigateTo(AppScreen.BOOKINGS) },
                 onTestHealth = viewModel::testServerHealth,
                 onConnectServer = viewModel::connectServer,
                 onDisconnectServer = viewModel::disconnectServer,
@@ -349,6 +389,19 @@ fun ChronoSelfApp(viewModel: CalendarViewModel = viewModel()) {
                 onManageCalendar = viewModel::openShareCalendar,
                 onImportIcs = viewModel::importIcsUri,
                 onExportCalendarIcs = viewModel::exportCalendarIcs,
+                onBack = { viewModel.navigateTo(AppScreen.CALENDAR) },
+              )
+
+            AppScreen.BOOKINGS ->
+              BookingSchedulesScreen(
+                schedules = state.appointmentSchedules,
+                calendars = state.calendars,
+                allEvents = state.allEvents,
+                serverConfig = state.serverConfig,
+                onSaveSchedule = viewModel::saveAppointmentSchedule,
+                onToggleActive = viewModel::toggleAppointmentScheduleActive,
+                onDeleteSchedule = viewModel::deleteAppointmentSchedule,
+                onShowMessage = viewModel::showMessage,
                 onBack = { viewModel.navigateTo(AppScreen.CALENDAR) },
               )
 
@@ -366,7 +419,7 @@ fun ChronoSelfApp(viewModel: CalendarViewModel = viewModel()) {
       }
     }
 
-    // Handle Settings/Bin overlays when on expanded layout
+    // Handle Settings/Bookings/Bin overlays when on expanded layout
     if (isExpandedLayout && state.currentScreen == AppScreen.SETTINGS) {
       SettingsScreen(
         preferences = state.preferences,
@@ -384,6 +437,25 @@ fun ChronoSelfApp(viewModel: CalendarViewModel = viewModel()) {
         onUpdatePreferences = viewModel::updatePreferences,
         onPermissionResult = viewModel::onNativePermissionResult,
         onSyncNativeNow = viewModel::syncNativeNow,
+        onRestoreDeviceCalendars = viewModel::restoreDeviceCalendarsNow,
+        recoverableDeviceEventCount =
+          remember(state.calendars, state.allEvents) {
+            val devIds =
+              state.calendars
+                .filter { it.id.startsWith("device_") || it.kind == "device" }
+                .map { it.id }
+                .toSet()
+            state.allEvents.count { it.deletedAt == null && it.calendarId in devIds }
+          },
+        recoveryProgress = viewModel.recoveryProgress.collectAsStateWithLifecycle().value,
+        colorDiagnostic = state.colorDiagnostic,
+        isInspectingColors = state.isInspectingColors,
+        onInspectColors = viewModel::inspectDeviceColors,
+        onLoadWritableNativeCalendars = viewModel::loadWritableNativeCalendars,
+        onMoveBackToNativeCalendar = viewModel::moveEntriesBackToNativeCalendar,
+        onCancelRecovery = viewModel::cancelRecovery,
+        onClearRecoveryProgress = viewModel::clearRecoveryProgress,
+        onOpenBookings = { viewModel.navigateTo(AppScreen.BOOKINGS) },
         onTestHealth = viewModel::testServerHealth,
         onConnectServer = viewModel::connectServer,
         onDisconnectServer = viewModel::disconnectServer,
@@ -392,6 +464,18 @@ fun ChronoSelfApp(viewModel: CalendarViewModel = viewModel()) {
         onManageCalendar = viewModel::openShareCalendar,
         onImportIcs = viewModel::importIcsUri,
         onExportCalendarIcs = viewModel::exportCalendarIcs,
+        onBack = { viewModel.navigateTo(AppScreen.CALENDAR) },
+      )
+    } else if (isExpandedLayout && state.currentScreen == AppScreen.BOOKINGS) {
+      BookingSchedulesScreen(
+        schedules = state.appointmentSchedules,
+        calendars = state.calendars,
+        allEvents = state.allEvents,
+        serverConfig = state.serverConfig,
+        onSaveSchedule = viewModel::saveAppointmentSchedule,
+        onToggleActive = viewModel::toggleAppointmentScheduleActive,
+        onDeleteSchedule = viewModel::deleteAppointmentSchedule,
+        onShowMessage = viewModel::showMessage,
         onBack = { viewModel.navigateTo(AppScreen.CALENDAR) },
       )
     } else if (isExpandedLayout && state.currentScreen == AppScreen.BIN) {
@@ -546,9 +630,161 @@ private fun CalendarWorkspaceScaffold(
             viewModel.closeMonthPicker()
           },
           onOpenSearch = viewModel::openSearch,
+          onQuickExportIcs = { viewModel.exportCalendarIcs(null) },
           onJumpToToday = viewModel::jumpToToday,
           onOpenServerSheet = viewModel::openAccountDialog,
         )
+
+        val recoverableDeviceCount =
+          remember(state.calendars, state.allEvents) {
+            val devIds =
+              state.calendars
+                .filter { it.id.startsWith("device_") || it.kind == "device" }
+                .map { it.id }
+                .toSet()
+            state.allEvents.count { it.deletedAt == null && it.calendarId in devIds }
+          }
+        val bannerScope = rememberCoroutineScope()
+        var recoveryBannerDismissed by remember { mutableStateOf(false) }
+        var showRecoveryDialog by remember { mutableStateOf(false) }
+        var isLoadingRecoveryTargets by remember { mutableStateOf(false) }
+        var recoveryTargets by remember { mutableStateOf<List<DeviceCalendarTarget>>(emptyList()) }
+        var pendingSlotAction by remember { mutableStateOf<Pair<DayKey, Int>?>(null) }
+        val recoveryProgress by viewModel.recoveryProgress.collectAsStateWithLifecycle()
+        val activeSlot = pendingSlotAction
+        if (activeSlot != null) {
+          val pendingTasks =
+            remember(state.allEvents) {
+              state.allEvents.filter {
+                it.deletedAt == null && it.resolvedEventType() == EventType.TASK && !it.isCompleted
+              }
+            }
+          QuickSlotActionDialog(
+            day = activeSlot.first,
+            startMinutes = activeSlot.second,
+            pendingTasks = pendingTasks,
+            onCreateEvent = {
+              val dur = state.preferences.defaultDurationMinutes.coerceAtLeast(30)
+              pendingSlotAction = null
+              viewModel.openNewDraftAtTime(activeSlot.first, activeSlot.second, activeSlot.second + dur, EventType.EVENT)
+            },
+            onCreateTask = {
+              pendingSlotAction = null
+              viewModel.openNewDraftAtTime(activeSlot.first, activeSlot.second, activeSlot.second + 30, EventType.TASK)
+            },
+            onScheduleTask = { task ->
+              pendingSlotAction = null
+              viewModel.scheduleTaskIntoSlot(task, activeSlot.first, activeSlot.second)
+            },
+            onDismiss = { pendingSlotAction = null },
+          )
+        }
+        if (showRecoveryDialog) {
+          RecoverDeviceEventsDialog(
+            recoverableCount = recoverableDeviceCount,
+            targets = recoveryTargets,
+            progress = recoveryProgress,
+            colorDiagnostic = state.colorDiagnostic,
+            isInspectingColors = state.isInspectingColors,
+            isLoadingTargets = isLoadingRecoveryTargets,
+            onInspectColors = viewModel::inspectDeviceColors,
+            onConfirmMoveBack = viewModel::moveEntriesBackToNativeCalendar,
+            onCancel = viewModel::cancelRecovery,
+            onDismiss = {
+              showRecoveryDialog = false
+              if (!recoveryProgress.isRunning) {
+                viewModel.clearRecoveryProgress()
+              }
+            },
+          )
+        }
+        if (recoveryProgress.isRunning) {
+          Surface(
+            color = MaterialTheme.colorScheme.primaryContainer,
+            modifier = Modifier.fillMaxWidth().testTag("temp_recovery_running_banner"),
+          ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+              Row(
+                modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                val progressText =
+                  if (recoveryProgress.total > 0) {
+                    val pct = (recoveryProgress.fraction * 100f).toInt().coerceIn(0, 100)
+                    "Recovering ${recoveryProgress.processed}/${recoveryProgress.total} ($pct%)"
+                  } else {
+                    recoveryProgress.phase.ifBlank { "Preparing recovery…" }
+                  }
+                Text(
+                  text = progressText,
+                  style = MaterialTheme.typography.labelMedium,
+                  color = MaterialTheme.colorScheme.onPrimaryContainer,
+                  modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                  onClick = { showRecoveryDialog = true },
+                  modifier = Modifier.testTag("temp_recovery_banner_view"),
+                ) {
+                  Text("View")
+                }
+                TextButton(
+                  onClick = viewModel::cancelRecovery,
+                  modifier = Modifier.testTag("temp_recovery_banner_cancel"),
+                ) {
+                  Text("Cancel")
+                }
+              }
+              if (recoveryProgress.total == 0) {
+                LinearProgressIndicator(
+                  modifier = Modifier.fillMaxWidth().height(3.dp)
+                )
+              } else {
+                LinearProgressIndicator(
+                  progress = { recoveryProgress.fraction },
+                  modifier = Modifier.fillMaxWidth().height(3.dp),
+                )
+              }
+            }
+          }
+        } else if (recoverableDeviceCount > 0 && !recoveryBannerDismissed && state.hasNativeCalendarPermissions) {
+          Surface(
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            modifier = Modifier.fillMaxWidth().testTag("temp_recovery_banner"),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text(
+                text = "$recoverableDeviceCount on-device event(s) can be moved back to Calendar.",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.weight(1f),
+              )
+              TextButton(
+                onClick = {
+                  viewModel.clearRecoveryProgress()
+                  recoveryTargets = emptyList()
+                  isLoadingRecoveryTargets = true
+                  showRecoveryDialog = true
+                  bannerScope.launch {
+                    recoveryTargets = viewModel.loadWritableNativeCalendars()
+                    isLoadingRecoveryTargets = false
+                  }
+                },
+                modifier = Modifier.testTag("temp_recovery_banner_action"),
+              ) {
+                Text("Move back")
+              }
+              TextButton(
+                onClick = { recoveryBannerDismissed = true },
+                modifier = Modifier.testTag("temp_recovery_banner_dismiss"),
+              ) {
+                Text("Hide")
+              }
+            }
+          }
+        }
 
         AnimatedContent(
           targetState = state.viewMode,
@@ -560,6 +796,7 @@ private fun CalendarWorkspaceScaffold(
                 CalendarViewMode.THREE_DAY to 2,
                 CalendarViewMode.WEEK to 3,
                 CalendarViewMode.MONTH to 4,
+                CalendarViewMode.YEAR to 5,
               )
             val zoomingOut = (order[targetState] ?: 0) >= (order[initialState] ?: 0)
             val enter =
@@ -590,6 +827,8 @@ private fun CalendarWorkspaceScaffold(
                   viewModel.selectDate(day)
                   viewModel.openNewDraft(EventType.EVENT, day = day)
                 },
+                showWeekNumbers = state.preferences.showWeekNumbers,
+                weekStartDay = state.preferences.weekStartDay,
               )
             CalendarViewMode.DAY ->
               TimeGridView(
@@ -600,10 +839,16 @@ private fun CalendarWorkspaceScaffold(
                 onDateChanged = viewModel::selectDate,
                 onEventClick = { ev -> viewModel.openEventDetail(ev) },
                 onEmptySlotClick = { day, hour ->
-                  viewModel.openNewDraft(EventType.EVENT, day = day, hour = hour)
+                  pendingSlotAction = day to (hour * 60)
                 },
-                onEmptySlotCreateRange = viewModel::openNewDraftAtTime,
+                onEmptySlotCreateRange = { d, s, e ->
+                  viewModel.openNewDraftAtTime(d, s, e, EventType.EVENT)
+                },
                 onEventRescheduled = viewModel::rescheduleEventTime,
+                onToggleTask = viewModel::toggleTaskCompleted,
+                showWeekNumbers = state.preferences.showWeekNumbers,
+                showSecondaryTimeZone = state.preferences.showSecondaryTimeZone,
+                secondaryTimeZoneId = state.preferences.secondaryTimeZoneId,
               )
             CalendarViewMode.THREE_DAY ->
               TimeGridView(
@@ -614,10 +859,16 @@ private fun CalendarWorkspaceScaffold(
                 onDateChanged = viewModel::selectDate,
                 onEventClick = { ev -> viewModel.openEventDetail(ev) },
                 onEmptySlotClick = { day, hour ->
-                  viewModel.openNewDraft(EventType.EVENT, day = day, hour = hour)
+                  pendingSlotAction = day to (hour * 60)
                 },
-                onEmptySlotCreateRange = viewModel::openNewDraftAtTime,
+                onEmptySlotCreateRange = { d, s, e ->
+                  viewModel.openNewDraftAtTime(d, s, e, EventType.EVENT)
+                },
                 onEventRescheduled = viewModel::rescheduleEventTime,
+                onToggleTask = viewModel::toggleTaskCompleted,
+                showWeekNumbers = state.preferences.showWeekNumbers,
+                showSecondaryTimeZone = state.preferences.showSecondaryTimeZone,
+                secondaryTimeZoneId = state.preferences.secondaryTimeZoneId,
               )
             CalendarViewMode.WEEK ->
               TimeGridView(
@@ -628,10 +879,16 @@ private fun CalendarWorkspaceScaffold(
                 onDateChanged = viewModel::selectDate,
                 onEventClick = { ev -> viewModel.openEventDetail(ev) },
                 onEmptySlotClick = { day, hour ->
-                  viewModel.openNewDraft(EventType.EVENT, day = day, hour = hour)
+                  pendingSlotAction = day to (hour * 60)
                 },
-                onEmptySlotCreateRange = viewModel::openNewDraftAtTime,
+                onEmptySlotCreateRange = { d, s, e ->
+                  viewModel.openNewDraftAtTime(d, s, e, EventType.EVENT)
+                },
                 onEventRescheduled = viewModel::rescheduleEventTime,
+                onToggleTask = viewModel::toggleTaskCompleted,
+                showWeekNumbers = state.preferences.showWeekNumbers,
+                showSecondaryTimeZone = state.preferences.showSecondaryTimeZone,
+                secondaryTimeZoneId = state.preferences.secondaryTimeZoneId,
               )
             CalendarViewMode.MONTH ->
               MonthGridView(
@@ -640,6 +897,26 @@ private fun CalendarWorkspaceScaffold(
                 visibleEvents = state.visibleEvents,
                 onSelectDate = viewModel::selectDate,
                 onEventClick = { ev -> viewModel.openEventDetail(ev) },
+                showWeekNumbers = state.preferences.showWeekNumbers,
+                onToggleTask = viewModel::toggleTaskCompleted,
+              )
+            CalendarViewMode.YEAR ->
+              YearGridView(
+                selectedDate = state.selectedDate,
+                events = state.visibleEvents,
+                weekStartDay = state.preferences.weekStartDay,
+                showWeekNumbers = state.preferences.showWeekNumbers,
+                onSelectYear = { newYear ->
+                  viewModel.selectDate(DayKey(newYear, state.selectedDate.month, state.selectedDate.day.coerceAtMost(28)))
+                },
+                onOpenMonth = { monthDay ->
+                  viewModel.selectDate(monthDay)
+                  viewModel.setViewMode(CalendarViewMode.MONTH)
+                },
+                onOpenDay = { day ->
+                  viewModel.selectDate(day)
+                  viewModel.setViewMode(CalendarViewMode.DAY)
+                },
               )
           }
         }
