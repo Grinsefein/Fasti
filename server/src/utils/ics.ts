@@ -1,18 +1,16 @@
-'use strict';
-
-const crypto = require('crypto');
-const dns = require('dns').promises;
-const net = require('net');
-const http = require('http');
-const https = require('https');
-const {
+import crypto from 'node:crypto';
+import dns from 'node:dns';
+import net from 'node:net';
+import http from 'node:http';
+import https from 'node:https';
+import {
   isValidTimeZone,
   getZonedParts,
   zonedWallTimeToUtc,
   parseRRule,
   buildRRuleString,
   JS_DOW_TO_CAL,
-} = require('./time');
+} from './time.ts';
 
 const MAX_ICS_BYTES = 5 * 1024 * 1024; // 5 MB
 const MAX_IMPORT_EVENTS = 2500;
@@ -559,7 +557,7 @@ async function resolveAndValidateHost(hostname) {
     return { address: hostname, family: net.isIP(hostname) };
   }
   let records;
-  try { records = await dns.lookup(hostname, { all: true, verbatim: true }); } catch {
+  try { records = await dns.promises.lookup(hostname, { all: true, verbatim: true }); } catch {
     throw new Error('Could not resolve feed host.');
   }
   if (!records || records.length === 0) throw new Error('Could not resolve feed host.');
@@ -569,10 +567,10 @@ async function resolveAndValidateHost(hostname) {
   return { address: records[0].address, family: records[0].family };
 }
 
-function requestOncePinned(parsedUrl, resolvedIp, authHeader = null) {
+function requestOncePinned(parsedUrl: any, resolvedIp: any, authHeader: any = null): Promise<any> {
   return new Promise((resolve, reject) => {
     const client = parsedUrl.protocol === 'https:' ? https : http;
-    const headers = {
+    const headers: Record<string, string> = {
       'User-Agent': 'ChronoSelf-Calendar/3.0',
       Accept: 'text/calendar, text/plain, */*',
     };
@@ -632,7 +630,7 @@ function requestOncePinned(parsedUrl, resolvedIp, authHeader = null) {
   });
 }
 
-async function fetchExternalIcs(rawUrl, options = {}) {
+async function fetchExternalIcs(rawUrl: any, options: any = {}) {
   const authHeader = buildBasicAuthHeader(options && options.basicAuth);
   let currentRaw = String(rawUrl || '').trim();
   let initialOrigin = null;
@@ -656,7 +654,7 @@ async function fetchExternalIcs(rawUrl, options = {}) {
   throw new Error('Failed to fetch external feed.');
 }
 
-module.exports = {
+export {
   MAX_ICS_BYTES,
   formatIcsDate,
   escapeIcsText,

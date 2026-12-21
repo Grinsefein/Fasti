@@ -1,5 +1,3 @@
-'use strict';
-
 const MAX_EXPANSION_INSTANCES = 5000;
 const DAY_MS = 86_400_000;
 
@@ -97,8 +95,8 @@ function compareDates(a, b) {
   return dateToEpochDay(a) - dateToEpochDay(b);
 }
 
-function parseRRule(rawRrule, eventFallback = null) {
-  const tokens = {};
+function parseRRule(rawRrule: any, eventFallback: any = null) {
+  const tokens: Record<string, string> = {};
   if (rawRrule && typeof rawRrule === 'string') {
     rawRrule.replace(/^RRULE:/i, '').split(';').forEach((part) => {
       const eq = part.indexOf('=');
@@ -224,12 +222,12 @@ function applyBySetPos(candidates, bySetPos) {
 
 function monthCandidates(year, month, rule, baseDay) {
   const maxDay = daysInMonth(year, month);
-  let candidates = [];
+  let candidates: any[] = [];
 
   if (rule.byMonthDay && rule.byMonthDay.length) {
-    const days = new Set();
+    const days = new Set<number>();
     for (const md of rule.byMonthDay) {
-      const target = md > 0 ? md : maxDay + md + 1;
+      const target = Number(md) > 0 ? Number(md) : maxDay + Number(md) + 1;
       if (target >= 1 && target <= maxDay) days.add(target);
     }
     candidates = Array.from(days).sort((a, b) => a - b).map((day) => ({ year, month, day }));
@@ -269,7 +267,7 @@ function monthCandidates(year, month, rule, baseDay) {
  * - Single-instance overrides keyed by recurrence_id (UTC) or original start date
  * - Guards: MAX_EXPANSION_INSTANCES (5000) and bounded loops
  */
-function expandEventOccurrences(master, fromUtc, toUtc, options = {}) {
+function expandEventOccurrences(master: any, fromUtc: number, toUtc: number, options: any = {}) {
   const exdateSet = new Set();
   for (const ex of (options.exdates || [])) {
     if (ex != null && ex !== '') exdateSet.add(String(ex));
@@ -281,11 +279,11 @@ function expandEventOccurrences(master, fromUtc, toUtc, options = {}) {
     String(master.exception_dates).split(',').map((s) => s.trim()).filter(Boolean).forEach((s) => exdateSet.add(s));
   }
 
-  const overrideByRecId = new Map();
+  const overrideByRecId = new Map<number, any>();
   for (const ov of overrides) {
     if (ov.recurrence_id != null) overrideByRecId.set(Number(ov.recurrence_id), ov);
   }
-  const handledOverrideRecIds = new Set();
+  const handledOverrideRecIds = new Set<number>();
 
   const isAllDay = Boolean(master.all_day || master.is_all_day);
   const tzId = isValidTimeZone(master.tzid || master.time_zone_id)
@@ -543,7 +541,7 @@ function computeCutUntilUtc(instanceStartUtc, tzId, isAllDay) {
   return zonedWallTimeToUtc(prevDate.year, prevDate.month, prevDate.day, 23, 59, 59, tzId);
 }
 
-module.exports = {
+export {
   MAX_EXPANSION_INSTANCES,
   DAY_MS,
   JS_DOW_TO_ICS,

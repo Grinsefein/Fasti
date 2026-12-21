@@ -1,14 +1,13 @@
-'use strict';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import http from 'node:http';
+import { fileURLToPath } from 'node:url';
 
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const http = require('node:http');
-
-const { expandEventOccurrences, parseRRule } = require('../src/time');
-const { packDayColumns, splitAcrossMidnight, packMonthWeekLanes } = require('../src/layout');
-const {
+import { expandEventOccurrences, parseRRule } from '../src/utils/time.ts';
+import { packDayColumns, splitAcrossMidnight, packMonthWeekLanes } from '../src/utils/layout.ts';
+import {
   buildIcsCalendar,
   parseIcs,
   normalizeFeedUrl,
@@ -18,8 +17,10 @@ const {
   encryptFeedSecret,
   decryptFeedSecret,
   isBlockedIp,
-} = require('../src/ics');
-const { createApp } = require('../src/index');
+} from '../src/utils/ics.ts';
+import { createApp } from '../src/app.ts';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const fixtures = JSON.parse(
   fs.readFileSync(path.join(__dirname, '..', '..', 'fixtures', 'calendar_fixtures.json'), 'utf8')
@@ -134,7 +135,8 @@ test('ICS METHOD:REQUEST export/import and SSRF protection', () => {
   assert.ok(ics.includes('METHOD:REQUEST'));
   assert.ok(ics.includes('SEQUENCE:2'));
   assert.ok(ics.includes('ORGANIZER:mailto:alice@example.com'));
-  assert.ok(ics.includes('ATTENDEE;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:bob@example.com'));
+  const unfoldedIcs = ics.replace(/\r\n[ \t]/g, '');
+  assert.ok(unfoldedIcs.includes('ATTENDEE;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:bob@example.com'));
   const parsed = parseIcs(ics);
   assert.equal(parsed.events.length, 1);
   assert.equal(parsed.events[0].sequence, 2);
@@ -177,11 +179,11 @@ test('ICS feed Basic Auth validation, encrypted storage, and redirect origin gua
 test('two-account E2E: invites, RSVP reset, free/busy, suggest, following split, 409, cursor & idempotency', async () => {
   const { app, db } = await createApp({ dbPath: ':memory:', jwtSecret: 'test-secret-key' });
   const server = http.createServer(app);
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const port = server.address().port;
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const port = (server.address() as any).port;
   const base = `http://127.0.0.1:${port}`;
 
-  const req = async (method, urlPath, token, body) => {
+  const req = async (method: string, urlPath: string, token: string | null, body?: any) => {
     const resp = await fetch(base + urlPath, {
       method,
       headers: {
@@ -198,8 +200,8 @@ test('two-account E2E: invites, RSVP reset, free/busy, suggest, following split,
 
   try {
     // 1. Register Alice and Bob
-    const aliceReg = await req('POST', '/api/v1/auth/register', null, { email: 'alice@test.local', password: 'secret', name: 'Alice', tzid: 'UTC' });
-    const bobReg = await req('POST', '/api/v1/auth/register', null, { email: 'bob@test.local', password: 'secret', name: 'Bob', tzid: 'UTC' });
+    const aliceReg = await req('POST', '/api/v1/auth/register', null, { email: 'alice@test.local', password: 'secret123', name: 'Alice', tzid: 'UTC' });
+    const bobReg = await req('POST', '/api/v1/auth/register', null, { email: 'bob@test.local', password: 'secret123', name: 'Bob', tzid: 'UTC' });
     assert.equal(aliceReg.status, 201);
     assert.equal(bobReg.status, 201);
     const aliceToken = aliceReg.json.token;
@@ -286,7 +288,7 @@ test('two-account E2E: invites, RSVP reset, free/busy, suggest, following split,
     assert.equal(invRes.status, 200);
     assert.ok(invRes.text.includes('METHOD:REQUEST'));
   } finally {
-    await new Promise((resolve) => server.close(resolve));
+    await new Promise<void>((resolve) => server.close(() => resolve()));
     await db.close();
   }
 });
@@ -372,10 +374,10 @@ test('recurrence expansion: numeric exdates, override replacement, moved overrid
 test('E2E single-instance recurring override modify, re-edit, delete, and scope=all from override', async () => {
   const { app, db } = await createApp({ dbPath: ':memory:', jwtSecret: 'test-secret-key' });
   const server = http.createServer(app);
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const base = `http://127.0.0.1:${server.address().port}`;
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const base = `http://127.0.0.1:${(server.address() as any).port}`;
 
-  const req = async (method, urlPath, token, body) => {
+  const req = async (method: string, urlPath: string, token: string | null, body?: any) => {
     const resp = await fetch(base + urlPath, {
       method,
       headers: {
@@ -391,7 +393,7 @@ test('E2E single-instance recurring override modify, re-edit, delete, and scope=
   };
 
   try {
-    const reg = await req('POST', '/api/v1/auth/register', null, { email: 'solo@test.local', password: 'secret', name: 'Solo', tzid: 'UTC' });
+    const reg = await req('POST', '/api/v1/auth/register', null, { email: 'solo@test.local', password: 'secret123', name: 'Solo', tzid: 'UTC' });
     const token = reg.json.token;
 
     const start1 = Date.UTC(2026, 11, 7, 9, 0);
@@ -472,7 +474,7 @@ test('E2E single-instance recurring override modify, re-edit, delete, and scope=
     const list4 = await req('GET', `/api/calendar/events?from=${Date.UTC(2026, 11, 1)}&to=${Date.UTC(2026, 11, 31)}`, token);
     assert.ok(list4.json.events.every((e) => e.title === 'Renamed Series' && !e.isOverride));
   } finally {
-    await new Promise((resolve) => server.close(resolve));
+    await new Promise<void>((resolve) => server.close(() => resolve()));
     await db.close();
   }
 });

@@ -1,13 +1,11 @@
-'use strict';
-
-const { parseIsoDate, dateToEpochDay, formatIsoDate, addDaysToDate } = require('./time');
+import { parseIsoDate, dateToEpochDay, formatIsoDate, addDaysToDate } from './time.ts';
 
 /**
  * Exact blueprint day/week column-packing algorithm with rightward span expansion.
  * Input: events [{ id, startMin, endMin, ... }]
  * Output: array of { ...event, column, totalColumns, span, left, width, top, height }
  */
-function packDayColumns(events, opts = {}) {
+function packDayColumns(events: any[], opts: any = {}) {
   const hourHeight = Number(opts.hourHeight != null ? opts.hourHeight : 48);
   const minHeight = Number(opts.minHeight != null ? opts.minHeight : 20);
   const pxPerMinute = hourHeight / 60;
@@ -189,7 +187,7 @@ function packMonthWeekLanes(weekStartIso, events, maxLanes = 3) {
   return { segments, overflowByDay };
 }
 
-module.exports = {
+export {
   packDayColumns,
   splitAcrossMidnight,
   packMonthWeekLanes,

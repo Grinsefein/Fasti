@@ -945,7 +945,7 @@ class CalendarRepository(
     const val MAX_EXPANSION_INSTANCES = 5000
 
     /**
-     * Exact Kotlin recurrence expander matching `/server/src/time.js` and
+     * Exact Kotlin recurrence expander matching `/server/src/utils/time.ts` and
      * `/fixtures/calendar_fixtures.json`:
      * - Wall-clock DST preservation via `java.time.ZoneId`
      * - `BYMONTHDAY` (incl. negative `-1` and skipping short months for `31`)

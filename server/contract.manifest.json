@@ -1,0 +1,169 @@
+{
+  "contractVersion": "1",
+  "issuer": "lateinlabs",
+  "audience": "lateinlabs",
+  "tokenClaimKeys": [
+    "sub",
+    "email",
+    "name",
+    "username",
+    "role",
+    "iss",
+    "aud",
+    "iat",
+    "exp"
+  ],
+  "errorCodes": [
+    "ADMIN_SETUP_REQUIRED",
+    "CONFLICT",
+    "EMAIL_TAKEN",
+    "FORBIDDEN",
+    "IDENTITY_CONFLICT",
+    "INTERNAL_ERROR",
+    "INVALID_CREDENTIALS",
+    "INVALID_INPUT",
+    "NOT_FOUND",
+    "REGISTRATION_DISABLED",
+    "UNAUTHORIZED",
+    "USERNAME_TAKEN"
+  ],
+  "files": {
+    "auth.middleware.ts": "729ccfbfe85570f3b7d4355abade937ff9da9e23c008cc3e565cd527a49c00d8",
+    "auth.router.ts": "ea1de4968de5bdf66da1a36e283ca931b290e7c345d70dbbb89dc463c41b9d97",
+    "auth.service.ts": "c04de9edc21017c96e303050c7d2315ded27982d1a37a07a73d7bd4726a5ebb9",
+    "config.ts": "dd8117571fa5f01ae74c2c48ce2084845d9bfeb8f5c79d8ccabd606645276972",
+    "contract.ts": "3a939d697729738c87b5f3c08b2f606b36a80a258b00c43f9500095149f680f4",
+    "db.ts": "1498c0784f0a7418f03c63e25935246314f4eabb2a5560e92d8cf4da4cbd556a",
+    "error.middleware.ts": "583f9ec0f01c9babfd537acf6679c0f3c85059e804b51f09a6797921c36f3c59",
+    "errors.ts": "241e108343e5469a2ccd03d7fb7bde7a5742dbaed5c700f39e0378fd71ff6dc7",
+    "health.router.ts": "78fe83f2e79150eac993294f23cbbbe956e3c25c48d976e5ac478d3b8c5574d7",
+    "index.ts": "75d5a789e47aad54c0742c3ff91916df5d48de82192de30a7a28f19783e7f829",
+    "password.ts": "9ee1f2b69360983fbac31b434d60adf381f929b0373ae1f9a20fb49d57d22e73",
+    "tokens.ts": "83f7d40e92f58cc7b694a8e53c0824f25fc6261dd90126e2973bcfeb74bbcd66",
+    "users.repository.ts": "726589d26c406ff2fd06ece4a0588324bf8cadbdfaf2139f5db18d061bc8a721"
+  },
+  "exports": {
+    "auth.middleware.ts": [
+      "createAuthMiddleware"
+    ],
+    "auth.router.ts": [
+      "createAuthRouter"
+    ],
+    "auth.service.ts": [
+      "AuthService"
+    ],
+    "config.ts": [
+      "loadEnvFiles",
+      "parseBaseEnv",
+      "parseBooleanEnv"
+    ],
+    "contract.ts": [
+      "CONTRACT_VERSION",
+      "EMAIL_PATTERN",
+      "ERROR_CODES",
+      "MIN_PASSWORD_LENGTH",
+      "SSO_DISABLED_STATUS",
+      "TOKEN_AUDIENCE",
+      "TOKEN_CLAIM_KEYS",
+      "TOKEN_ISSUER",
+      "USERNAME_PATTERN",
+      "loginInputSchema",
+      "registerInputSchema"
+    ],
+    "db.ts": [
+      "CANONICAL_USERS_TABLE_SQL",
+      "SqliteDatabase",
+      "USER_IDENTITIES_TABLE_SQL",
+      "ensureAuthTables",
+      "openSqliteDatabase"
+    ],
+    "error.middleware.ts": [
+      "apiNotFoundHandler",
+      "errorHandler"
+    ],
+    "errors.ts": [
+      "HttpError",
+      "asyncHandler",
+      "normalizeError",
+      "parseInput"
+    ],
+    "health.router.ts": [
+      "buildHealthPayload",
+      "createHealthRouter"
+    ],
+    "index.ts": [
+      "AuthService",
+      "CANONICAL_USERS_TABLE_SQL",
+      "CONTRACT_VERSION",
+      "EMAIL_PATTERN",
+      "ERROR_CODES",
+      "HttpError",
+      "MIN_PASSWORD_LENGTH",
+      "SCRYPT_PARAMS",
+      "SCRYPT_PREFIX",
+      "SSO_DISABLED_STATUS",
+      "SqliteDatabase",
+      "TOKEN_AUDIENCE",
+      "TOKEN_CLAIM_KEYS",
+      "TOKEN_ISSUER",
+      "USERNAME_PATTERN",
+      "USER_IDENTITIES_TABLE_SQL",
+      "UserRepository",
+      "apiNotFoundHandler",
+      "asyncHandler",
+      "buildHealthPayload",
+      "createAuthMiddleware",
+      "createAuthRouter",
+      "createHealthRouter",
+      "ensureAuthTables",
+      "errorHandler",
+      "extractBearerToken",
+      "hashPassword",
+      "hashPasswordAsync",
+      "loadEnvFiles",
+      "loginInputSchema",
+      "needsPasswordRehash",
+      "normalizeEmail",
+      "normalizeError",
+      "normalizeName",
+      "normalizeUsername",
+      "openSqliteDatabase",
+      "parseBaseEnv",
+      "parseBooleanEnv",
+      "parseInput",
+      "registerInputSchema",
+      "signSessionToken",
+      "signSessionTokenSync",
+      "toPublicUser",
+      "toUserDTO",
+      "verifyPassword",
+      "verifyPasswordAsync",
+      "verifySessionToken",
+      "verifySessionTokenSync"
+    ],
+    "password.ts": [
+      "SCRYPT_PARAMS",
+      "SCRYPT_PREFIX",
+      "hashPassword",
+      "hashPasswordAsync",
+      "needsPasswordRehash",
+      "verifyPassword",
+      "verifyPasswordAsync"
+    ],
+    "tokens.ts": [
+      "extractBearerToken",
+      "signSessionToken",
+      "signSessionTokenSync",
+      "toPublicUser",
+      "verifySessionToken",
+      "verifySessionTokenSync"
+    ],
+    "users.repository.ts": [
+      "UserRepository",
+      "normalizeEmail",
+      "normalizeName",
+      "normalizeUsername",
+      "toUserDTO"
+    ]
+  }
+}

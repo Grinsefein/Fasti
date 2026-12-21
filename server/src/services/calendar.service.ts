@@ -1,31 +1,37 @@
-'use strict';
-
-const crypto = require('crypto');
-const { recordChange } = require('./db');
-const {
+import crypto from 'node:crypto';
+import { recordChange } from '../db/database.ts';
+import {
   expandEventOccurrences,
   parseRRule,
   buildRRuleString,
   computeCutUntilUtc,
   isValidTimeZone,
   getZonedParts,
-  zonedWallTimeToUtc,
   dateDayOfWeek,
-  addDaysToDate,
-  compareDates,
   MAX_EXPANSION_INSTANCES,
-} = require('./time');
+} from '../utils/time.ts';
+
+export interface SharePermissions {
+  detailLevel: 'FULL' | 'FREE_BUSY';
+  canCreate: boolean;
+  canEdit: boolean;
+  canDelete: boolean;
+  canExport: boolean;
+  canManageShares: boolean;
+}
+
+export type CalendarUser = { id: string; email?: string | null; name?: string | null };
 
 const ALLOWED_COLOR_KEYS = new Set([
   'peacock', 'blueberry', 'lavender', 'sage', 'basil',
   'tomato', 'flamingo', 'tangerine', 'banana', 'grape', 'graphite',
 ]);
 
-function safeColorKey(raw) {
+export function safeColorKey(raw: any): string {
   return ALLOWED_COLOR_KEYS.has(raw) ? raw : 'peacock';
 }
 
-function defaultPermissionsForRole(role) {
+export function defaultPermissionsForRole(role: string): SharePermissions {
   switch (role) {
     case 'OWNER':
     case 'MANAGE':
@@ -44,21 +50,22 @@ function defaultPermissionsForRole(role) {
   }
 }
 
-function normalizeRole(raw) {
-  const map = { owner: 'OWNER', writer: 'EDIT', reader: 'VIEW', freebusy: 'FREE_BUSY' };
+export function normalizeRole(raw: any): string {
+  const map: Record<string, string> = { owner: 'OWNER', writer: 'EDIT', reader: 'VIEW', freebusy: 'FREE_BUSY' };
   const mapped = map[String(raw || '').toLowerCase()] || raw;
   if (['OWNER', 'MANAGE', 'EDIT', 'VIEW', 'FREE_BUSY'].includes(mapped)) return mapped;
   return 'VIEW';
 }
 
-function resolveSharePermissions(role, rawPerms) {
+export function resolveSharePermissions(role: any, rawPerms: any): SharePermissions {
   const base = defaultPermissionsForRole(normalizeRole(role));
-  let parsed = rawPerms;
+  let parsed: any = rawPerms;
   if (typeof rawPerms === 'string' && rawPerms.trim()) {
     try { parsed = JSON.parse(rawPerms); } catch { parsed = null; }
   }
   if (!parsed || typeof parsed !== 'object') return base;
-  const detailLevel = parsed.detailLevel === 'FREE_BUSY' ? 'FREE_BUSY' : (parsed.detailLevel === 'FULL' ? 'FULL' : base.detailLevel);
+  const detailLevel: 'FULL' | 'FREE_BUSY' =
+    parsed.detailLevel === 'FREE_BUSY' ? 'FREE_BUSY' : (parsed.detailLevel === 'FULL' ? 'FULL' : base.detailLevel);
   const canManageShares = parsed.canManageShares !== undefined ? Boolean(parsed.canManageShares) : base.canManageShares;
   const canCreate = detailLevel === 'FREE_BUSY' ? false : (parsed.canCreate !== undefined ? Boolean(parsed.canCreate) : base.canCreate);
   const canEdit = detailLevel === 'FREE_BUSY' ? false : (parsed.canEdit !== undefined ? Boolean(parsed.canEdit) : base.canEdit);
@@ -67,20 +74,20 @@ function resolveSharePermissions(role, rawPerms) {
   return { detailLevel, canCreate, canEdit, canDelete, canExport, canManageShares };
 }
 
-function deriveRoleFromPermissions(perms, requestedRole) {
+export function deriveRoleFromPermissions(perms: SharePermissions, requestedRole?: any): string {
   if (perms.canManageShares) return 'MANAGE';
   if (perms.canCreate || perms.canEdit || perms.canDelete) return 'EDIT';
   if (perms.detailLevel === 'FREE_BUSY') return 'FREE_BUSY';
   return normalizeRole(requestedRole || 'VIEW');
 }
 
-function mergeIntervals(intervals) {
+export function mergeIntervals(intervals: any[]): Array<[number, number]> {
   if (!intervals.length) return [];
   const sorted = intervals
-    .map(([s, e]) => [Number(s), Number(e)])
+    .map(([s, e]): [number, number] => [Number(s), Number(e)])
     .filter(([s, e]) => e > s)
     .sort((a, b) => a[0] - b[0]);
-  const out = [];
+  const out: Array<[number, number]> = [];
   for (const [s, e] of sorted) {
     if (!out.length || s > out[out.length - 1][1]) {
       out.push([s, e]);
@@ -91,7 +98,7 @@ function mergeIntervals(intervals) {
   return out;
 }
 
-async function getCalendarAccess(db, calendarId, user) {
+export async function getCalendarAccess(db: any, calendarId: string, user: CalendarUser): Promise<any> {
   const cal = await db.get('SELECT * FROM calendars WHERE id = ?', [calendarId]);
   if (!cal) return { calendar: null, role: 'OWNER', permissions: defaultPermissionsForRole('OWNER') };
   if (cal.user_id === user.id) {
@@ -99,7 +106,7 @@ async function getCalendarAccess(db, calendarId, user) {
   }
   const share = await db.get(
     'SELECT role, permissions_json FROM calendar_shares WHERE calendar_id = ? AND LOWER(shared_with_email) = LOWER(?)',
-    [calendarId, user.email]
+    [calendarId, user.email],
   );
   if (!share) return { calendar: cal, role: null, permissions: null };
   return {
@@ -109,32 +116,32 @@ async function getCalendarAccess(db, calendarId, user) {
   };
 }
 
-async function loadEventRelations(db, eventIds) {
-  const exdatesByEvent = new Map();
-  const attendeesByEvent = new Map();
-  const alarmsByEvent = new Map();
+export async function loadEventRelations(db: any, eventIds: string[]): Promise<any> {
+  const exdatesByEvent = new Map<string, any[]>();
+  const attendeesByEvent = new Map<string, any[]>();
+  const alarmsByEvent = new Map<string, any[]>();
   if (!eventIds.length) return { exdatesByEvent, attendeesByEvent, alarmsByEvent };
 
   const placeholders = eventIds.map(() => '?').join(',');
   const exRows = await db.all(`SELECT * FROM exdates WHERE event_id IN (${placeholders})`, eventIds);
   for (const r of exRows) {
     if (!exdatesByEvent.has(r.event_id)) exdatesByEvent.set(r.event_id, []);
-    exdatesByEvent.get(r.event_id).push(Number(r.instance_utc));
+    exdatesByEvent.get(r.event_id)!.push(Number(r.instance_utc));
   }
   const attRows = await db.all(`SELECT * FROM attendees WHERE event_id IN (${placeholders})`, eventIds);
   for (const r of attRows) {
     if (!attendeesByEvent.has(r.event_id)) attendeesByEvent.set(r.event_id, []);
-    attendeesByEvent.get(r.event_id).push(r);
+    attendeesByEvent.get(r.event_id)!.push(r);
   }
   const alarmRows = await db.all(`SELECT * FROM alarms WHERE event_id IN (${placeholders})`, eventIds);
   for (const r of alarmRows) {
     if (!alarmsByEvent.has(r.event_id)) alarmsByEvent.set(r.event_id, []);
-    alarmsByEvent.get(r.event_id).push(r);
+    alarmsByEvent.get(r.event_id)!.push(r);
   }
   return { exdatesByEvent, attendeesByEvent, alarmsByEvent };
 }
 
-function serializeEvent(row, opts = {}) {
+export function serializeEvent(row: any, opts: any = {}): any {
   const hideDetails = Boolean(opts.hideDetails);
   const attendees = opts.attendees || [];
   const alarms = opts.alarms || [];
@@ -188,8 +195,8 @@ function serializeEvent(row, opts = {}) {
     organizerEmail: hideDetails ? null : (row.organizer_email || null),
     sequence: Number(row.sequence || 0),
     reminderMinutes: Number(row.reminder_minutes ?? 15),
-    alarms: hideDetails ? [] : alarms.map((a) => ({ minutesBefore: Number(a.minutes_before), method: a.method || 'push' })),
-    attendees: hideDetails ? [] : attendees.map((a) => ({
+    alarms: hideDetails ? [] : alarms.map((a: any) => ({ minutesBefore: Number(a.minutes_before), method: a.method || 'push' })),
+    attendees: hideDetails ? [] : attendees.map((a: any) => ({
       email: a.email,
       userId: a.user_id || null,
       role: a.role || 'REQ-PARTICIPANT',
@@ -205,7 +212,7 @@ function serializeEvent(row, opts = {}) {
   };
 }
 
-async function replaceAlarms(db, eventId, alarmsInput, fallbackMinutes) {
+export async function replaceAlarms(db: any, eventId: string, alarmsInput: any, fallbackMinutes: any): Promise<void> {
   await db.run('DELETE FROM alarms WHERE event_id = ?', [eventId]);
   const list = Array.isArray(alarmsInput) && alarmsInput.length
     ? alarmsInput
@@ -217,15 +224,21 @@ async function replaceAlarms(db, eventId, alarmsInput, fallbackMinutes) {
     if (!Number.isFinite(mins) || mins < 0) continue;
     await db.run(
       'INSERT INTO alarms (id, event_id, minutes_before, method) VALUES (?, ?, ?, ?)',
-      [crypto.randomUUID(), eventId, Math.round(mins), a.method === 'email' ? 'email' : 'push']
+      [crypto.randomUUID(), eventId, Math.round(mins), a.method === 'email' ? 'email' : 'push'],
     );
   }
 }
 
-async function syncAttendeesAndCopies(db, organizerEvent, attendeesInput, organizerUser, resetPartstat = false) {
-  if (!Array.isArray(attendeesInput)) return;
-  const normalized = [];
-  const seen = new Set();
+export async function syncAttendeesAndCopies(
+  db: any,
+  organizerEvent: any,
+  attendeesInput: any,
+  organizerUser: any,
+  resetPartstat: boolean = false,
+): Promise<any[]> {
+  if (!Array.isArray(attendeesInput)) return [];
+  const normalized: any[] = [];
+  const seen = new Set<string>();
   for (const raw of attendeesInput) {
     const email = String(typeof raw === 'string' ? raw : raw.email || '').trim().toLowerCase();
     if (!email || !email.includes('@') || seen.has(email)) continue;
@@ -239,13 +252,13 @@ async function syncAttendeesAndCopies(db, organizerEvent, attendeesInput, organi
   }
 
   const existingAtts = await db.all('SELECT * FROM attendees WHERE event_id = ?', [organizerEvent.id]);
-  const existingMap = new Map(existingAtts.map((a) => [a.email.toLowerCase(), a]));
+  const existingMap = new Map(existingAtts.map((a: any) => [String(a.email).toLowerCase(), a]));
 
-  const finalAttRows = [];
+  const finalAttRows: any[] = [];
   for (const att of normalized) {
-    const prev = existingMap.get(att.email);
+    const prev: any = existingMap.get(att.email);
     const targetUser = await db.get('SELECT id, email FROM users WHERE LOWER(email) = LOWER(?)', [att.email]);
-    const isOrganizer = organizerUser && att.email === organizerUser.email.toLowerCase();
+    const isOrganizer = organizerUser && att.email === String(organizerUser.email).toLowerCase();
     const nextPartstat = isOrganizer
       ? 'accepted'
       : (resetPartstat ? 'needs-action' : (prev ? prev.partstat : att.partstat));
@@ -265,7 +278,7 @@ async function syncAttendeesAndCopies(db, organizerEvent, attendeesInput, organi
     await db.run(
       `INSERT INTO attendees (event_id, user_id, email, role, partstat, comment, rsvp_token)
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [organizerEvent.id, row.user_id, row.email, row.role, row.partstat, row.comment, row.rsvp_token]
+      [organizerEvent.id, row.user_id, row.email, row.role, row.partstat, row.comment, row.rsvp_token],
     );
   }
 
@@ -277,12 +290,12 @@ async function syncAttendeesAndCopies(db, organizerEvent, attendeesInput, organi
     const primaryCal = await db.get(
       `SELECT * FROM calendars WHERE user_id = ? AND deleted_at IS NULL
        ORDER BY CASE WHEN kind = 'primary' THEN 0 WHEN is_default = 1 THEN 1 ELSE 2 END LIMIT 1`,
-      [row.user_id]
+      [row.user_id],
     );
     if (!primaryCal) continue;
     const existingCopy = await db.get(
       'SELECT * FROM events WHERE uid = ? AND user_id = ? AND deleted_at IS NULL',
-      [uid, row.user_id]
+      [uid, row.user_id],
     );
     if (existingCopy) {
       await db.run(
@@ -302,14 +315,14 @@ async function syncAttendeesAndCopies(db, organizerEvent, attendeesInput, organi
           organizerEvent.exception_dates || '', organizerEvent.time_zone_id || 'UTC', organizerEvent.end_time_zone_id || '',
           organizerEvent.status || 'confirmed', organizerEvent.transparency || 'opaque', organizerEvent.visibility || 'default',
           organizerEvent.sequence || 0, now, existingCopy.id,
-        ]
+        ],
       );
       await db.run('DELETE FROM attendees WHERE event_id = ?', [existingCopy.id]);
       for (const a of finalAttRows) {
         await db.run(
           `INSERT INTO attendees (event_id, user_id, email, role, partstat, comment, rsvp_token)
            VALUES (?, ?, ?, ?, ?, ?, ?)`,
-          [existingCopy.id, a.user_id, a.email, a.role, a.partstat, a.comment, a.rsvp_token]
+          [existingCopy.id, a.user_id, a.email, a.role, a.partstat, a.comment, a.rsvp_token],
         );
       }
       await recordChange(db, existingCopy.calendar_id, existingCopy.id, 'upsert', now);
@@ -336,29 +349,29 @@ async function syncAttendeesAndCopies(db, organizerEvent, attendeesInput, organi
           organizerEvent.status || 'confirmed', organizerEvent.transparency || 'opaque', organizerEvent.visibility || 'default',
           organizerEvent.organizer_id || (organizerUser ? organizerUser.id : null), organizerEvent.organizer_email || (organizerUser ? organizerUser.email : null),
           organizerEvent.sequence || 0, now, now,
-        ]
+        ],
       );
       for (const a of finalAttRows) {
         await db.run(
           `INSERT INTO attendees (event_id, user_id, email, role, partstat, comment, rsvp_token)
            VALUES (?, ?, ?, ?, ?, ?, ?)`,
-          [copyId, a.user_id, a.email, a.role, a.partstat, a.comment, a.rsvp_token]
+          [copyId, a.user_id, a.email, a.role, a.partstat, a.comment, a.rsvp_token],
         );
       }
-      await replaceAlarms(db, copyId, [{ minutesBefore: 15, method: 'push' }]);
+      await replaceAlarms(db, copyId, [{ minutesBefore: 15, method: 'push' }], null);
       await recordChange(db, primaryCal.id, copyId, 'upsert', now);
     }
   }
   return finalAttRows;
 }
 
-async function computeBusyIntervalsForUser(db, user, fromUtc, toUtc) {
+export async function computeBusyIntervalsForUser(db: any, user: any, fromUtc: number, toUtc: number): Promise<Array<[number, number]>> {
   const ownedCals = await db.all(
     'SELECT id FROM calendars WHERE user_id = ? AND deleted_at IS NULL',
-    [user.id]
+    [user.id],
   );
   if (!ownedCals.length) return [];
-  const calIds = ownedCals.map((c) => c.id);
+  const calIds = ownedCals.map((c: any) => c.id);
   const ph = calIds.map(() => '?').join(',');
   const masters = await db.all(
     `SELECT * FROM events m
@@ -371,27 +384,27 @@ async function computeBusyIntervalsForUser(db, user, fromUtc, toUtc) {
              AND ov.start_epoch_millis <= ? AND ov.end_epoch_millis >= ?
          )
        )`,
-    [...calIds, toUtc, fromUtc, toUtc, fromUtc]
+    [...calIds, toUtc, fromUtc, toUtc, fromUtc],
   );
   if (!masters.length) return [];
-  const masterIds = masters.map((m) => m.id);
+  const masterIds = masters.map((m: any) => m.id);
   const mph = masterIds.map(() => '?').join(',');
   const overrides = await db.all(
     `SELECT * FROM events WHERE master_id IN (${mph})`,
-    masterIds
+    masterIds,
   );
-  const overridesByMaster = new Map();
+  const overridesByMaster = new Map<string, any[]>();
   for (const ov of overrides) {
     if (!overridesByMaster.has(ov.master_id)) overridesByMaster.set(ov.master_id, []);
-    overridesByMaster.get(ov.master_id).push(ov);
+    overridesByMaster.get(ov.master_id)!.push(ov);
   }
   const { exdatesByEvent, attendeesByEvent } = await loadEventRelations(db, masterIds);
 
-  const busy = [];
+  const busy: Array<[number, number]> = [];
   for (const m of masters) {
     if (m.status === 'cancelled' || m.transparency === 'transparent') continue;
     const atts = attendeesByEvent.get(m.id) || [];
-    const selfAtt = atts.find((a) => a.email.toLowerCase() === user.email.toLowerCase());
+    const selfAtt = atts.find((a: any) => String(a.email).toLowerCase() === String(user.email).toLowerCase());
     if (selfAtt && selfAtt.partstat === 'declined') continue;
     const occs = expandEventOccurrences(m, fromUtc, toUtc, {
       exdates: exdatesByEvent.get(m.id) || [],
@@ -409,22 +422,29 @@ async function computeBusyIntervalsForUser(db, user, fromUtc, toUtc) {
   return mergeIntervals(busy);
 }
 
-async function suggestMeetingSlots(db, emails, durationMinutes, fromUtc, toUtc, limit = 8) {
+export async function suggestMeetingSlots(
+  db: any,
+  emails: string[],
+  durationMinutes: any,
+  fromUtc: number,
+  toUtc: number,
+  limit: number = 8,
+): Promise<any[]> {
   const durationMs = Math.max(15, Number(durationMinutes || 30)) * 60_000;
-  const users = [];
+  const users: any[] = [];
   for (const em of emails) {
     const u = await db.get('SELECT * FROM users WHERE LOWER(email) = LOWER(?)', [em.trim()]);
     if (u) users.push(u);
   }
   if (!users.length) return [];
 
-  let allBusy = [];
-  const workingConfigs = [];
+  let allBusy: Array<[number, number]> = [];
+  const workingConfigs: any[] = [];
   for (const u of users) {
     const b = await computeBusyIntervalsForUser(db, u, fromUtc, toUtc);
     allBusy = allBusy.concat(b);
-    let wh = { days: [1, 2, 3, 4, 5], startMin: 540, endMin: 1020 };
-    try { wh = JSON.parse(u.working_hours_json || ''); } catch {}
+    let wh: any = { days: [1, 2, 3, 4, 5], startMin: 540, endMin: 1020 };
+    try { wh = JSON.parse(u.working_hours_json || ''); } catch { /* keep default */ }
     workingConfigs.push({
       tzid: isValidTimeZone(u.secondary_tzid) ? u.secondary_tzid : 'UTC',
       days: Array.isArray(wh.days) ? wh.days : [1, 2, 3, 4, 5],
@@ -437,11 +457,11 @@ async function suggestMeetingSlots(db, emails, durationMinutes, fromUtc, toUtc, 
   // Build candidate 15-minute slots inside ALL users' working hours
   const stepMs = 15 * 60_000;
   const startRounded = Math.ceil(fromUtc / stepMs) * stepMs;
-  const candidates = [];
+  const candidates: any[] = [];
 
   for (let t = startRounded; t + durationMs <= toUtc && candidates.length < 400; t += stepMs) {
     const end = t + durationMs;
-    const withinAll = workingConfigs.every((wc) => {
+    const withinAll = workingConfigs.every((wc: any) => {
       const sp = getZonedParts(t, wc.tzid);
       const ep = getZonedParts(end, wc.tzid);
       if (sp.year !== ep.year || sp.month !== ep.month || sp.day !== ep.day) return false;
@@ -459,8 +479,8 @@ async function suggestMeetingSlots(db, emails, durationMinutes, fromUtc, toUtc, 
   }
 
   // Prefer slots adjacent to existing events, otherwise earliest non-overlapping slots spaced apart
-  candidates.sort((a, b) => (b.adjacent - a.adjacent) || (a.startUtc - b.startUtc));
-  const picked = [];
+  candidates.sort((a, b) => (Number(b.adjacent) - Number(a.adjacent)) || (a.startUtc - b.startUtc));
+  const picked: any[] = [];
   for (const c of candidates) {
     if (picked.length >= limit) break;
     if (picked.some((p) => Math.abs(p.startUtc - c.startUtc) < durationMs)) continue;
@@ -469,7 +489,13 @@ async function suggestMeetingSlots(db, emails, durationMinutes, fromUtc, toUtc, 
   return picked.sort((a, b) => a.startUtc - b.startUtc);
 }
 
-async function applySeriesSplitFollowing(db, master, instanceUtc, patch, user) {
+export async function applySeriesSplitFollowing(
+  db: any,
+  master: any,
+  instanceUtc: number,
+  patch: any,
+  user: any,
+): Promise<any> {
   const tzId = master.time_zone_id || 'UTC';
   const isAllDay = Boolean(master.is_all_day);
   const cutUntil = computeCutUntilUtc(instanceUtc, tzId, isAllDay);
@@ -484,7 +510,7 @@ async function applySeriesSplitFollowing(db, master, instanceUtc, patch, user) {
        rrule = ?, until_utc = ?, recurrence_until_epoch_millis = ?, recurrence_count = NULL,
        series_link_id = ?, sequence = sequence + 1, updated_at = ?
      WHERE id = ?`,
-    [nextOldRrule, cutUntil, cutUntil, seriesLinkId, now, master.id]
+    [nextOldRrule, cutUntil, cutUntil, seriesLinkId, now, master.id],
   );
 
   // Move any overrides/exdates >= instanceUtc onto the new master or clear obsolete ones
@@ -548,7 +574,7 @@ async function applySeriesSplitFollowing(db, master, instanceUtc, patch, user) {
       master.is_completed ? 1 : 0,
       master.attachment_uri || null,
       now, now,
-    ]
+    ],
   );
 
   // Drop overrides on old master that fall at or after the cut point
@@ -565,20 +591,3 @@ async function applySeriesSplitFollowing(db, master, instanceUtc, patch, user) {
   await replaceAlarms(db, newId, patch.alarms, newMaster.reminder_minutes);
   return { oldMasterId: master.id, newMaster };
 }
-
-module.exports = {
-  safeColorKey,
-  defaultPermissionsForRole,
-  normalizeRole,
-  resolveSharePermissions,
-  deriveRoleFromPermissions,
-  mergeIntervals,
-  getCalendarAccess,
-  loadEventRelations,
-  serializeEvent,
-  replaceAlarms,
-  syncAttendeesAndCopies,
-  computeBusyIntervalsForUser,
-  suggestMeetingSlots,
-  applySeriesSplitFollowing,
-};

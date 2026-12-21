@@ -5,7 +5,7 @@ import java.time.temporal.ChronoUnit
 import kotlin.math.max
 
 /**
- * Shared blueprint layout engine — exact Kotlin port of `/server/src/layout.js`.
+ * Shared blueprint layout engine — exact Kotlin port of `/server/src/utils/layout.ts`.
  * Guarantees identical overlap-spanning day columns, midnight splits, and month
  * multi-day lane packing across Android and Web.
  */

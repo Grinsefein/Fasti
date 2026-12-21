@@ -17,3 +17,8 @@ local.properties
 .env
 debug.keystore
 .android-preview/
+node_modules/
+server/node_modules/
+server/data/
+*.log
+server/.env
