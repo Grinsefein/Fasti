@@ -45,7 +45,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudQueue
+import androidx.compose.material.icons.filled.SyncDisabled
+import androidx.compose.material3.Surface
 import com.example.data.local.CalendarEntity
+import com.example.data.model.AccountProfile
 import com.example.data.model.AppScreen
 import com.example.data.model.CalendarViewMode
 import com.example.data.model.ServerConfig
@@ -59,6 +64,9 @@ fun CalendarDrawerContent(
   binCount: Int,
   calendars: List<CalendarEntity>,
   serverConfig: ServerConfig,
+  accounts: List<AccountProfile> = emptyList(),
+  activeAccount: AccountProfile? = null,
+  showAllAccounts: Boolean = true,
   onSelectViewMode: (CalendarViewMode) -> Unit,
   onOpenBin: () -> Unit,
   onToggleCalendar: (CalendarEntity) -> Unit,
@@ -104,9 +112,18 @@ fun CalendarDrawerContent(
             color = MaterialTheme.colorScheme.onSurface,
           )
           Text(
-            text = if (serverConfig.isConnected) serverConfig.userEmail else "Offline-first",
+            text =
+              when {
+                serverConfig.isConnected && !serverConfig.autoSyncEnabled ->
+                  "${serverConfig.userEmail} • Auto-sync off"
+                serverConfig.isConnected -> serverConfig.userEmail
+                else -> "Offline-first"
+              },
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.primary,
+            color =
+              if (serverConfig.isConnected && !serverConfig.autoSyncEnabled)
+                MaterialTheme.colorScheme.error
+              else MaterialTheme.colorScheme.primary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
           )
@@ -122,6 +139,9 @@ fun CalendarDrawerContent(
         binCount = binCount,
         calendars = calendars,
         serverConfig = serverConfig,
+        accounts = accounts,
+        activeAccount = activeAccount,
+        showAllAccounts = showAllAccounts,
         onSelectViewMode = onSelectViewMode,
         onOpenBin = onOpenBin,
         onToggleCalendar = onToggleCalendar,
@@ -139,6 +159,9 @@ fun CalendarDrawerItems(
   binCount: Int,
   calendars: List<CalendarEntity>,
   @Suppress("UNUSED_PARAMETER") serverConfig: ServerConfig,
+  accounts: List<AccountProfile> = emptyList(),
+  activeAccount: AccountProfile? = null,
+  showAllAccounts: Boolean = true,
   onSelectViewMode: (CalendarViewMode) -> Unit,
   onOpenBin: () -> Unit,
   onToggleCalendar: (CalendarEntity) -> Unit,
@@ -227,50 +250,160 @@ fun CalendarDrawerItems(
         }
       }
 
-      calendars.forEach { cal ->
-        val accent = EventColorOption.fromKey(cal.colorKey).accent
-        Row(
-          modifier =
-            Modifier.fillMaxWidth()
-              .clickable { onToggleCalendar(cal) }
-              .padding(start = 12.dp, end = 6.dp, top = 2.dp, bottom = 2.dp)
-              .testTag("drawer_calendar_${cal.id}"),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Checkbox(
-            checked = cal.isVisible,
-            onCheckedChange = { onToggleCalendar(cal) },
-            colors = CheckboxDefaults.colors(checkedColor = accent, uncheckedColor = accent),
-          )
-          Spacer(modifier = Modifier.width(6.dp))
-          Column(modifier = Modifier.weight(1f)) {
-            Text(
-              text = cal.name,
-              style = MaterialTheme.typography.bodyLarge,
-              color = MaterialTheme.colorScheme.onSurface,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-            if (cal.resolvedShareRole() != ShareRole.OWNER) {
-              Text(
-                text = "Shared • ${cal.resolvedShareRole().label}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+      val calendarsByAccount = calendars.groupBy { it.accountId }
+      val distinctAccountIds = calendarsByAccount.keys.toList()
+      val showAccountHeaders = showAllAccounts && (accounts.size > 1 || distinctAccountIds.size > 1)
+
+      if (showAccountHeaders) {
+        val orderedAccounts =
+          accounts.sortedByDescending { it.id == (activeAccount?.id ?: "") }
+        val knownIds = orderedAccounts.map { it.id }.toSet()
+        val extraIds = distinctAccountIds.filterNot { it in knownIds }
+
+        orderedAccounts.forEach { acc ->
+          val accCals = calendarsByAccount[acc.id].orEmpty()
+          if (accCals.isNotEmpty()) {
+            DrawerAccountSectionHeader(account = acc, isActive = acc.id == activeAccount?.id)
+            accCals.forEach { cal ->
+              DrawerCalendarRow(
+                cal = cal,
+                onToggleCalendar = onToggleCalendar,
+                onManageCalendar = onManageCalendar,
               )
             }
           }
-          IconButton(
-            onClick = { onManageCalendar(cal) },
-            modifier = Modifier.testTag("manage_calendar_${cal.id}"),
-          ) {
-            Icon(
-              imageVector = Icons.Filled.Tune,
-              contentDescription = "Manage and share ${cal.name}",
-              tint = MaterialTheme.colorScheme.onSurfaceVariant,
-              modifier = Modifier.size(18.dp),
+        }
+        extraIds.forEach { accId ->
+          val accCals = calendarsByAccount[accId].orEmpty()
+          if (accCals.isNotEmpty()) {
+            Text(
+              text = accId,
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.padding(start = 24.dp, top = 8.dp, bottom = 2.dp),
             )
+            accCals.forEach { cal ->
+              DrawerCalendarRow(
+                cal = cal,
+                onToggleCalendar = onToggleCalendar,
+                onManageCalendar = onManageCalendar,
+              )
+            }
           }
         }
+      } else {
+        calendars.forEach { cal ->
+          DrawerCalendarRow(
+            cal = cal,
+            onToggleCalendar = onToggleCalendar,
+            onManageCalendar = onManageCalendar,
+          )
+        }
+      }
+  }
+}
+
+@Composable
+private fun DrawerAccountSectionHeader(
+  account: AccountProfile,
+  isActive: Boolean,
+) {
+  Row(
+    modifier =
+      Modifier.fillMaxWidth()
+        .padding(start = 24.dp, end = 14.dp, top = 10.dp, bottom = 4.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(6.dp),
+  ) {
+    Icon(
+      imageVector =
+        when {
+          !account.isConnected -> Icons.Filled.CloudQueue
+          !account.autoSyncEnabled -> Icons.Filled.SyncDisabled
+          else -> Icons.Filled.CloudDone
+        },
+      contentDescription = null,
+      tint =
+        when {
+          account.isConnected && !account.autoSyncEnabled -> MaterialTheme.colorScheme.error
+          isActive -> MaterialTheme.colorScheme.primary
+          else -> MaterialTheme.colorScheme.onSurfaceVariant
+        },
+      modifier = Modifier.size(14.dp),
+    )
+    Text(
+      text = if (account.isConnected) account.userEmail else account.userName,
+      style = MaterialTheme.typography.labelMedium,
+      color =
+        if (isActive) MaterialTheme.colorScheme.primary
+        else MaterialTheme.colorScheme.onSurfaceVariant,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+      modifier = Modifier.weight(1f),
+    )
+    if (account.isConnected && !account.autoSyncEnabled) {
+      Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.errorContainer,
+      ) {
+        Text(
+          text = "Auto-sync off",
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onErrorContainer,
+          modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun DrawerCalendarRow(
+  cal: CalendarEntity,
+  onToggleCalendar: (CalendarEntity) -> Unit,
+  onManageCalendar: (CalendarEntity) -> Unit,
+) {
+  val accent = EventColorOption.fromKey(cal.colorKey).accent
+  Row(
+    modifier =
+      Modifier.fillMaxWidth()
+        .clickable { onToggleCalendar(cal) }
+        .padding(start = 12.dp, end = 6.dp, top = 2.dp, bottom = 2.dp)
+        .testTag("drawer_calendar_${cal.id}"),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Checkbox(
+      checked = cal.isVisible,
+      onCheckedChange = { onToggleCalendar(cal) },
+      colors = CheckboxDefaults.colors(checkedColor = accent, uncheckedColor = accent),
+    )
+    Spacer(modifier = Modifier.width(6.dp))
+    Column(modifier = Modifier.weight(1f)) {
+      Text(
+        text = cal.name,
+        style = MaterialTheme.typography.bodyLarge,
+        color = MaterialTheme.colorScheme.onSurface,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+      if (cal.resolvedShareRole() != ShareRole.OWNER) {
+        Text(
+          text = "Shared • ${cal.resolvedShareRole().label}",
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+    }
+    IconButton(
+      onClick = { onManageCalendar(cal) },
+      modifier = Modifier.testTag("manage_calendar_${cal.id}"),
+    ) {
+      Icon(
+        imageVector = Icons.Filled.Tune,
+        contentDescription = "Manage and share ${cal.name}",
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.size(18.dp),
+      )
     }
   }
 }

@@ -163,7 +163,7 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
       ReminderScheduler.rescheduleUpcoming(application, events, prefs.remindersEnabled)
       BackgroundSyncScheduler.updateSchedule(
         context = application,
-        enabled = prefs.backgroundSyncEnabled && active.isConnected,
+        enabled = prefs.backgroundSyncEnabled && active.isConnected && active.autoSyncEnabled,
         intervalMinutes = prefs.syncIntervalMinutes,
       )
       AgendaWidgetProvider.refreshAll(application)
@@ -484,10 +484,16 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
         if (draft.recurrenceCount != null && draft.recurrenceCount > 0) append(";COUNT=").append(draft.recurrenceCount)
       }
 
+    val targetCalendar = uiState.value.calendars.firstOrNull { it.id == draft.calendarId }
+    val resolvedAccountId =
+      existing?.accountId?.ifBlank { null }
+        ?: targetCalendar?.accountId?.ifBlank { null }
+        ?: uiState.value.activeAccount.id
+
     val entity =
       EventEntity(
         id = draft.existingId.orEmpty(),
-        accountId = uiState.value.activeAccount.id,
+        accountId = resolvedAccountId,
         calendarId = draft.calendarId,
         uid = existing?.uid.orEmpty(),
         seriesLinkId = existing?.seriesLinkId,
@@ -498,8 +504,8 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
         eventType = draft.eventType.name,
         startEpochMillis = startMillis,
         endEpochMillis = endMillis,
-        startDate = if (draft.isAllDay) String.format("%04d-%02d-%02d", draft.startDay.year, draft.startDay.month + 1, draft.startDay.day) else null,
-        endDate = if (draft.isAllDay) { val ex = safeEndDay.plusDays(1); String.format("%04d-%02d-%02d", ex.year, ex.month + 1, ex.day) } else null,
+        startDate = if (draft.isAllDay) draft.startDay.toIsoDate() else null,
+        endDate = if (draft.isAllDay) safeEndDay.plusDays(1).toIsoDate() else null,
         isAllDay = draft.isAllDay,
         colorKey = draft.colorKey,
         recurrenceRule = draft.recurrenceRule.name,
@@ -539,12 +545,20 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
       refreshSideEffects()
       _composerDraft.value = null
       _selectedDate.value = draft.startDay
-      _snackbarMessage.value =
+      val activeAcc = uiState.value.activeAccount
+      val savedAcc = uiState.value.accounts.firstOrNull { it.id == resolvedAccountId } ?: activeAcc
+      val baseMessage =
         when {
           draft.editSingleOccurrenceOnly -> "Updated this occurrence"
           draft.editFollowingOnly -> "Updated this and following events"
           draft.existingId == null -> "${draft.eventType.label} saved"
           else -> "Changes saved"
+        }
+      _snackbarMessage.value =
+        if (savedAcc.isConnected && !savedAcc.autoSyncEnabled) {
+          "$baseMessage • Auto-sync is deactivated"
+        } else {
+          baseMessage
         }
     }
   }
@@ -775,8 +789,21 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
   fun switchAccount(accountId: String) {
     viewModelScope.launch {
       repository.switchAccount(accountId)
+      val active = repository.activeAccountFlow.first()
+      val prefs = repository.preferencesFlow.first()
+      BackgroundSyncScheduler.updateSchedule(
+        context = getApplication(),
+        enabled = prefs.backgroundSyncEnabled && active.isConnected && active.autoSyncEnabled,
+        intervalMinutes = prefs.syncIntervalMinutes,
+      )
+      refreshSideEffects()
       _modalFlags.update { it.copy(accountDialogOpen = false) }
-      _snackbarMessage.value = "Switched account"
+      _snackbarMessage.value =
+        if (active.isConnected && !active.autoSyncEnabled) {
+          "Switched to ${active.userName} • Auto-sync is deactivated"
+        } else {
+          "Switched to ${active.userName}"
+        }
     }
   }
 
@@ -994,17 +1021,34 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
 
   fun updatePreferences(transform: (AppPreferences) -> AppPreferences) {
     viewModelScope.launch {
+      val oldPrefs = repository.preferencesFlow.first()
       repository.updatePreferences(transform)
       val prefs = repository.preferencesFlow.first()
       val active = repository.activeAccountFlow.first()
       val app = getApplication<Application>()
       BackgroundSyncScheduler.updateSchedule(
         context = app,
-        enabled = prefs.backgroundSyncEnabled && active.isConnected,
+        enabled = prefs.backgroundSyncEnabled && active.isConnected && active.autoSyncEnabled,
         intervalMinutes = prefs.syncIntervalMinutes,
       )
       val events = repository.getEventsSnapshot()
       ReminderScheduler.rescheduleUpcoming(app, events, prefs.remindersEnabled)
+      when {
+        oldPrefs.backgroundSyncEnabled && !prefs.backgroundSyncEnabled ->
+          _snackbarMessage.value = "Background auto-sync is deactivated."
+        !oldPrefs.backgroundSyncEnabled && prefs.backgroundSyncEnabled ->
+          _snackbarMessage.value =
+            if (active.isConnected && !active.autoSyncEnabled)
+              "Background auto-sync enabled, but account auto-sync is still deactivated."
+            else "Background auto-sync enabled."
+        oldPrefs.showAllAccounts != prefs.showAllAccounts -> {
+          AgendaWidgetProvider.refreshAll(app)
+          MonthWidgetProvider.refreshAll(app)
+          _snackbarMessage.value =
+            if (prefs.showAllAccounts) "Showing calendars from all registered accounts"
+            else "Showing only active account's calendars"
+        }
+      }
     }
   }
 
@@ -1091,7 +1135,22 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
   }
 
   fun setAutoSync(enabled: Boolean) {
-    viewModelScope.launch { repository.setAutoSync(enabled) }
+    viewModelScope.launch {
+      val active = repository.activeAccountFlow.first()
+      val prefs = repository.preferencesFlow.first()
+      repository.setAutoSync(enabled)
+      BackgroundSyncScheduler.updateSchedule(
+        context = getApplication(),
+        enabled = prefs.backgroundSyncEnabled && active.isConnected && enabled,
+        intervalMinutes = prefs.syncIntervalMinutes,
+      )
+      _snackbarMessage.value =
+        if (enabled) {
+          "Auto-sync enabled for ${active.userEmail}."
+        } else {
+          "Auto-sync is deactivated for ${active.userEmail}. Edits stay local until you sync manually."
+        }
+    }
   }
 
   fun syncNow() {

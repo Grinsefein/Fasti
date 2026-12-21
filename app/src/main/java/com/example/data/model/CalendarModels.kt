@@ -162,6 +162,7 @@ data class AppPreferences(
   val remindersEnabled: Boolean = true,
   val backgroundSyncEnabled: Boolean = true,
   val syncIntervalMinutes: Int = 60,
+  val showAllAccounts: Boolean = true,
 )
 
 data class ServerConfig(

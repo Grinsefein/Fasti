@@ -28,7 +28,7 @@ class SyncWorker(
     val store = ServerConfigStore(applicationContext)
     val prefs = store.preferencesFlow.first()
     val active = store.activeAccountFlow.first()
-    if (!prefs.backgroundSyncEnabled || !active.isConnected) {
+    if (!prefs.backgroundSyncEnabled || !active.isConnected || !active.autoSyncEnabled) {
       return Result.success()
     }
 
@@ -43,7 +43,9 @@ class SyncWorker(
 
     return repository.syncNow().fold(
       onSuccess = {
-        val events = dao.getEventsSnapshot(active.id)
+        val events =
+          if (prefs.showAllAccounts) dao.getAllEventsAcrossAccountsSnapshot()
+          else dao.getEventsSnapshot(active.id)
         ReminderScheduler.rescheduleUpcoming(applicationContext, events, prefs.remindersEnabled)
         AgendaWidgetProvider.refreshAll(applicationContext)
         Result.success()

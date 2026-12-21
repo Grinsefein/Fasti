@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.SyncDisabled
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -208,12 +209,13 @@ fun CalendarTopBar(
           }
 
           val dotColor =
-            when (syncStatus) {
-              is SyncStatus.Synced -> Color(0xFF1E8E3E)
-              is SyncStatus.Syncing -> MaterialTheme.colorScheme.primary
-              is SyncStatus.PendingChanges -> Color(0xFFF9AB00)
-              is SyncStatus.Error -> CalNowRed
-              is SyncStatus.LocalOnly -> MaterialTheme.colorScheme.outline
+            when {
+              serverConfig.isConnected && !serverConfig.autoSyncEnabled -> CalNowRed
+              syncStatus is SyncStatus.Synced -> Color(0xFF1E8E3E)
+              syncStatus is SyncStatus.Syncing -> MaterialTheme.colorScheme.primary
+              syncStatus is SyncStatus.PendingChanges -> Color(0xFFF9AB00)
+              syncStatus is SyncStatus.Error -> CalNowRed
+              else -> MaterialTheme.colorScheme.outline
             }
           Box(
             modifier =
@@ -291,26 +293,34 @@ fun InlineMonthPicker(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.padding(start = 6.dp),
       ) {
+        val autoSyncOff = serverConfig.isConnected && !serverConfig.autoSyncEnabled
         val syncIcon =
-          when (syncStatus) {
-            is SyncStatus.Synced -> Icons.Filled.CloudDone
-            is SyncStatus.Syncing -> Icons.Filled.Sync
-            is SyncStatus.Error -> Icons.Filled.CloudOff
+          when {
+            autoSyncOff -> Icons.Filled.SyncDisabled
+            syncStatus is SyncStatus.Synced -> Icons.Filled.CloudDone
+            syncStatus is SyncStatus.Syncing -> Icons.Filled.Sync
+            syncStatus is SyncStatus.Error -> Icons.Filled.CloudOff
             else -> Icons.Filled.CloudQueue
           }
         Icon(
           imageVector = syncIcon,
           contentDescription = null,
-          tint = MaterialTheme.colorScheme.primary,
+          tint = if (autoSyncOff) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
           modifier = Modifier.size(16.dp),
         )
         Spacer(modifier = Modifier.width(6.dp))
         Text(
           text =
-            if (serverConfig.isConnected) serverConfig.serverUrl.removePrefix("https://").removePrefix("http://")
-            else stringResource(R.string.sync_status_local),
+            when {
+              autoSyncOff -> "Auto-sync deactivated"
+              serverConfig.isConnected ->
+                serverConfig.serverUrl.removePrefix("https://").removePrefix("http://")
+              else -> stringResource(R.string.sync_status_local)
+            },
           style = MaterialTheme.typography.labelMedium,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          color =
+            if (autoSyncOff) MaterialTheme.colorScheme.error
+            else MaterialTheme.colorScheme.onSurfaceVariant,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )

@@ -13,8 +13,14 @@ interface CalendarDao {
   )
   fun observeCalendars(accountId: String): Flow<List<CalendarEntity>>
 
+  @Query("SELECT * FROM calendars WHERE deletedAt IS NULL ORDER BY isDefault DESC, name ASC")
+  fun observeAllCalendarsAcrossAccounts(): Flow<List<CalendarEntity>>
+
   @Query("SELECT * FROM calendars WHERE accountId = :accountId AND deletedAt IS NULL")
   suspend fun getCalendarsSnapshot(accountId: String): List<CalendarEntity>
+
+  @Query("SELECT * FROM calendars WHERE deletedAt IS NULL")
+  suspend fun getAllCalendarsAcrossAccountsSnapshot(): List<CalendarEntity>
 
   @Query("SELECT * FROM calendars WHERE accountId = :accountId AND syncState != 'SYNCED'")
   suspend fun getPendingCalendars(accountId: String): List<CalendarEntity>
@@ -50,8 +56,14 @@ interface CalendarDao {
   )
   fun observeAllEvents(accountId: String): Flow<List<EventEntity>>
 
+  @Query("SELECT * FROM events WHERE deletedAt IS NULL ORDER BY startEpochMillis ASC")
+  fun observeAllEventsAcrossAccounts(): Flow<List<EventEntity>>
+
   @Query("SELECT * FROM events WHERE accountId = :accountId AND deletedAt IS NULL")
   suspend fun getEventsSnapshot(accountId: String): List<EventEntity>
+
+  @Query("SELECT * FROM events WHERE deletedAt IS NULL")
+  suspend fun getAllEventsAcrossAccountsSnapshot(): List<EventEntity>
 
   @Query("SELECT * FROM events WHERE id = :id LIMIT 1")
   suspend fun getEventById(id: String): EventEntity?
@@ -85,6 +97,9 @@ interface CalendarDao {
     "SELECT * FROM events WHERE accountId = :accountId AND deletedAt IS NOT NULL ORDER BY deletedAt DESC"
   )
   fun observeDeletedEvents(accountId: String): Flow<List<EventEntity>>
+
+  @Query("SELECT * FROM events WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC")
+  fun observeAllDeletedEventsAcrossAccounts(): Flow<List<EventEntity>>
 
   @Query("SELECT id FROM events WHERE accountId = :accountId AND deletedAt IS NOT NULL")
   suspend fun getDeletedEventIds(accountId: String): List<String>

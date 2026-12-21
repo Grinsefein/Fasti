@@ -13,9 +13,16 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
@@ -202,6 +209,9 @@ fun ChronoSelfApp(viewModel: CalendarViewModel = viewModel()) {
               binCount = state.deletedEvents.size,
               calendars = state.calendars,
               serverConfig = state.serverConfig,
+              accounts = state.accounts,
+              activeAccount = state.activeAccount,
+              showAllAccounts = state.preferences.showAllAccounts,
               onSelectViewMode = viewModel::setViewMode,
               onOpenBin = { viewModel.navigateTo(AppScreen.BIN) },
               onToggleCalendar = viewModel::toggleCalendarVisibility,
@@ -270,6 +280,9 @@ fun ChronoSelfApp(viewModel: CalendarViewModel = viewModel()) {
             binCount = state.deletedEvents.size,
             calendars = state.calendars,
             serverConfig = state.serverConfig,
+            accounts = state.accounts,
+            activeAccount = state.activeAccount,
+            showAllAccounts = state.preferences.showAllAccounts,
             onSelectViewMode = { mode ->
               viewModel.setViewMode(mode)
               scope.launch { drawerState.close() }
@@ -458,6 +471,10 @@ fun ChronoSelfApp(viewModel: CalendarViewModel = viewModel()) {
       accounts = state.accounts,
       activeAccount = state.activeAccount,
       syncStatus = state.syncStatus,
+      showAllAccounts = state.preferences.showAllAccounts,
+      onToggleShowAllAccounts = { enabled ->
+        viewModel.updatePreferences { it.copy(showAllAccounts = enabled) }
+      },
       onSwitchAccount = viewModel::switchAccount,
       onRemoveAccount = viewModel::removeAccount,
       onOpenSettings = { viewModel.navigateTo(AppScreen.SETTINGS) },
@@ -532,7 +549,30 @@ private fun CalendarWorkspaceScaffold(
 
         AnimatedContent(
           targetState = state.viewMode,
-          transitionSpec = { fadeIn() togetherWith fadeOut() },
+          transitionSpec = {
+            val order =
+              mapOf(
+                CalendarViewMode.SCHEDULE to 0,
+                CalendarViewMode.DAY to 1,
+                CalendarViewMode.THREE_DAY to 2,
+                CalendarViewMode.WEEK to 3,
+                CalendarViewMode.MONTH to 4,
+              )
+            val zoomingOut = (order[targetState] ?: 0) >= (order[initialState] ?: 0)
+            val enter =
+              fadeIn(animationSpec = tween(220, easing = FastOutSlowInEasing)) +
+                scaleIn(
+                  initialScale = if (zoomingOut) 0.94f else 1.04f,
+                  animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow),
+                )
+            val exit =
+              fadeOut(animationSpec = tween(150, easing = FastOutSlowInEasing)) +
+                scaleOut(
+                  targetScale = if (zoomingOut) 1.04f else 0.94f,
+                  animationSpec = tween(180, easing = FastOutSlowInEasing),
+                )
+            (enter togetherWith exit).using(SizeTransform(clip = true))
+          },
           label = "calendar_view_switch",
           modifier = Modifier.weight(1f),
         ) { mode ->

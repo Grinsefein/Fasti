@@ -24,12 +24,14 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.SyncDisabled
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -52,6 +54,8 @@ fun AccountSwitcherDialog(
   accounts: List<AccountProfile>,
   activeAccount: AccountProfile,
   syncStatus: SyncStatus,
+  showAllAccounts: Boolean = true,
+  onToggleShowAllAccounts: (Boolean) -> Unit = {},
   onSwitchAccount: (String) -> Unit,
   onRemoveAccount: (String) -> Unit,
   onOpenSettings: () -> Unit,
@@ -122,12 +126,46 @@ fun AccountSwitcherDialog(
               }
               Icon(
                 imageVector =
-                  if (activeAccount.isConnected) Icons.Filled.CloudDone
-                  else Icons.Filled.CloudQueue,
+                  when {
+                    activeAccount.isConnected && !activeAccount.autoSyncEnabled ->
+                      Icons.Filled.SyncDisabled
+                    activeAccount.isConnected -> Icons.Filled.CloudDone
+                    else -> Icons.Filled.CloudQueue
+                  },
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
+                tint =
+                  if (activeAccount.isConnected && !activeAccount.autoSyncEnabled)
+                    MaterialTheme.colorScheme.error
+                  else MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(20.dp),
               )
+            }
+
+            if (activeAccount.isConnected && !activeAccount.autoSyncEnabled) {
+              Spacer(modifier = Modifier.height(8.dp))
+              Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.errorContainer,
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Row(
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                  Icon(
+                    imageVector = Icons.Filled.SyncDisabled,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.size(15.dp),
+                  )
+                  Text(
+                    text = "Auto-sync is deactivated",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                  )
+                }
+              }
             }
 
             Spacer(modifier = Modifier.height(10.dp))
@@ -190,10 +228,17 @@ fun AccountSwitcherDialog(
                     )
                     Text(
                       text =
-                        if (acc.isConnected) acc.userEmail
-                        else "Local offline workspace",
+                        when {
+                          acc.isConnected && !acc.autoSyncEnabled ->
+                            "${acc.userEmail} • Auto-sync off"
+                          acc.isConnected -> acc.userEmail
+                          else -> "Local offline workspace"
+                        },
                       style = MaterialTheme.typography.bodySmall,
-                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      color =
+                        if (acc.isConnected && !acc.autoSyncEnabled)
+                          MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
                       maxLines = 1,
                       overflow = TextOverflow.Ellipsis,
                     )
@@ -209,6 +254,36 @@ fun AccountSwitcherDialog(
                     }
                   }
                 }
+              }
+
+              Spacer(modifier = Modifier.height(6.dp))
+              Row(
+                modifier =
+                  Modifier.fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { onToggleShowAllAccounts(!showAllAccounts) }
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+              ) {
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    text = "Show all accounts' calendars",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                  )
+                  Text(
+                    text = "Display events from every registered account together",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Switch(
+                  checked = showAllAccounts,
+                  onCheckedChange = onToggleShowAllAccounts,
+                  modifier = Modifier.testTag("account_show_all_switch"),
+                )
               }
             }
 

@@ -185,9 +185,60 @@
 
     /* Main Content Stage */
     main.stage { flex: 1; display: flex; flex-direction: column; overflow: hidden; background: var(--surface); position: relative; }
-    .stage-scroll { flex: 1; overflow: auto; position: relative; }
-    .fade-in { animation: fadeIn 150ms ease; }
-    @keyframes fadeIn { from { opacity: 0.4; } to { opacity: 1; } }
+    .stage-scroll {
+      flex: 1; overflow: auto; position: relative;
+      will-change: transform, opacity;
+      transform-origin: center top;
+    }
+    .stage-exit-layer {
+      position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 25;
+      background: var(--surface);
+      transform-origin: center top;
+      will-change: transform, opacity;
+    }
+
+    /* Smooth Material 3 Expressive View Transitions */
+    .stage-enter-zoom-out { animation: stageZoomOutIn 320ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+    .stage-enter-zoom-in  { animation: stageZoomInIn 320ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+    .stage-enter-next     { animation: stageSlideNextIn 280ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+    .stage-enter-prev     { animation: stageSlidePrevIn 280ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+    .stage-enter-fade     { animation: stageFadeIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+
+    .stage-exit-zoom-out  { animation: stageZoomOutOut 240ms cubic-bezier(0.4, 0, 1, 1) both; }
+    .stage-exit-zoom-in   { animation: stageZoomInOut 240ms cubic-bezier(0.4, 0, 1, 1) both; }
+    .stage-exit-next      { animation: stageSlideNextOut 210ms cubic-bezier(0.4, 0, 1, 1) both; }
+    .stage-exit-prev      { animation: stageSlidePrevOut 210ms cubic-bezier(0.4, 0, 1, 1) both; }
+    .stage-exit-fade      { animation: stageFadeOut 180ms ease both; }
+
+    @keyframes stageZoomOutIn  { from { opacity: 0; transform: scale(0.955) translateY(8px); } to { opacity: 1; transform: scale(1) translateY(0); } }
+    @keyframes stageZoomOutOut { from { opacity: 1; transform: scale(1) translateY(0); }       to { opacity: 0; transform: scale(1.035) translateY(-6px); } }
+    @keyframes stageZoomInIn   { from { opacity: 0; transform: scale(1.035) translateY(-6px);} to { opacity: 1; transform: scale(1) translateY(0); } }
+    @keyframes stageZoomInOut  { from { opacity: 1; transform: scale(1) translateY(0); }       to { opacity: 0; transform: scale(0.955) translateY(8px); } }
+    @keyframes stageSlideNextIn  { from { opacity: 0; transform: translateX(26px); }  to { opacity: 1; transform: translateX(0); } }
+    @keyframes stageSlideNextOut { from { opacity: 1; transform: translateX(0); }     to { opacity: 0; transform: translateX(-22px); } }
+    @keyframes stageSlidePrevIn  { from { opacity: 0; transform: translateX(-26px); } to { opacity: 1; transform: translateX(0); } }
+    @keyframes stageSlidePrevOut { from { opacity: 1; transform: translateX(0); }     to { opacity: 0; transform: translateX(22px); } }
+    @keyframes stageFadeIn     { from { opacity: 0; transform: translateY(4px); }     to { opacity: 1; transform: translateY(0); } }
+    @keyframes stageFadeOut    { from { opacity: 1; }                                 to { opacity: 0; } }
+
+    .stage-animate-items .tg-chip,
+    .stage-animate-items .month-bar,
+    .stage-animate-items .year-card {
+      animation: stageItemPop 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+    @keyframes stageItemPop {
+      from { opacity: 0; transform: scale(0.96) translateY(4px); }
+      to   { opacity: 1; transform: scale(1) translateY(0); }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .stage-enter-zoom-out, .stage-enter-zoom-in, .stage-enter-next, .stage-enter-prev, .stage-enter-fade,
+      .stage-exit-zoom-out, .stage-exit-zoom-in, .stage-exit-next, .stage-exit-prev, .stage-exit-fade,
+      .stage-animate-items .tg-chip, .stage-animate-items .month-bar, .stage-animate-items .year-card {
+        animation: none !important;
+        transition: none !important;
+      }
+    }
 
     /* Skeleton Loader */
     .skeleton-wrap { padding: 20px; display: flex; flex-direction: column; gap: 14px; }
@@ -363,7 +414,7 @@
 
     /* Print */
     @media print {
-      header.topbar, aside.sidebar, .notif-banner, #toastStack, .popover, .modal-backdrop { display: none !important; }
+      header.topbar, aside.sidebar, .notif-banner, #toastStack, .popover, .modal-backdrop, .stage-exit-layer { display: none !important; }
       body, .app-shell, .workspace, main.stage, .stage-scroll { height: auto !important; overflow: visible !important; display: block !important; background: #fff !important; color: #000 !important; }
     }
   </style>
@@ -687,6 +738,8 @@
       scopeResolver: null,
       notifiedKeys: new Set(),
       dragState: null,
+      renderedView: null,
+      pendingTransition: null,
     };
 
     const HOUR_HEIGHT = 52;
@@ -1153,24 +1206,43 @@
 
     // ========= Navigation & Views =========
 
+    const VIEW_SPAN_ORDER = { schedule: 0, day: 1, '4day': 2, week: 3, month: 4, year: 5, bin: 6 };
+
     function setViewMode(v) {
       closePopovers();
+      if (state.view !== v) {
+        const prevRank = VIEW_SPAN_ORDER[state.view] ?? 3;
+        const nextRank = VIEW_SPAN_ORDER[v] ?? 3;
+        state.pendingTransition = {
+          kind: nextRank > prevRank ? 'zoom-out' : nextRank < prevRank ? 'zoom-in' : 'fade',
+          animateItems: true,
+        };
+      }
       state.view = v;
       document.getElementById('viewSelect').value = v;
       loadVisibleRange();
     }
     function jumpToday() {
       closePopovers();
+      const prevTime = state.anchorDate.getTime();
       state.anchorDate = startOfDay(new Date());
+      if (prevTime !== state.anchorDate.getTime()) {
+        state.pendingTransition = { kind: state.anchorDate.getTime() > prevTime ? 'next' : 'prev', animateItems: false };
+      }
       loadVisibleRange();
     }
     function jumpToDate(iso) {
       closePopovers();
+      const prevTime = state.anchorDate.getTime();
       state.anchorDate = parseIsoDate(iso);
+      if (prevTime !== state.anchorDate.getTime()) {
+        state.pendingTransition = { kind: state.anchorDate.getTime() > prevTime ? 'next' : 'prev', animateItems: false };
+      }
       loadVisibleRange();
     }
     function shiftRange(dir) {
       closePopovers();
+      state.pendingTransition = { kind: dir >= 0 ? 'next' : 'prev', animateItems: false };
       const a = state.anchorDate;
       if (state.view === 'day') state.anchorDate = addDays(a, dir);
       else if (state.view === '4day') state.anchorDate = addDays(a, dir * 4);
@@ -1215,9 +1287,51 @@
       return mine ? mine.partstat : null;
     }
 
+    let _stageExitTimer = null;
+
+    function clearStageExitLayer() {
+      if (_stageExitTimer) { clearTimeout(_stageExitTimer); _stageExitTimer = null; }
+      const mainStage = document.querySelector('main.stage');
+      if (mainStage) {
+        mainStage.querySelectorAll('.stage-exit-layer').forEach((el) => el.remove());
+      }
+    }
+
+    function applyStageTransition(stage, transition) {
+      const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const allAnimClasses = [
+        'stage-enter-zoom-out', 'stage-enter-zoom-in', 'stage-enter-next',
+        'stage-enter-prev', 'stage-enter-fade', 'stage-animate-items',
+      ];
+      stage.classList.remove(...allAnimClasses);
+      clearStageExitLayer();
+      if (reducedMotion || !transition) return;
+
+      const mainStage = stage.parentElement;
+      if (mainStage && stage.innerHTML.trim()) {
+        const prevScrollTop = stage.scrollTop;
+        const prevScrollLeft = stage.scrollLeft;
+        const exitLayer = document.createElement('div');
+        exitLayer.className = `stage-exit-layer stage-exit-${transition.kind}`;
+        exitLayer.innerHTML = stage.innerHTML;
+        mainStage.appendChild(exitLayer);
+        exitLayer.scrollTop = prevScrollTop;
+        exitLayer.scrollLeft = prevScrollLeft;
+        _stageExitTimer = setTimeout(() => {
+          exitLayer.remove();
+          _stageExitTimer = null;
+        }, 260);
+      }
+
+      void stage.offsetWidth;
+      stage.classList.add(`stage-enter-${transition.kind}`);
+      if (transition.animateItems) stage.classList.add('stage-animate-items');
+    }
+
     function renderCurrentView() {
       const stage = document.getElementById('stageScroll');
       if (state.loading && !state.events.length) {
+        clearStageExitLayer();
         stage.innerHTML = `<div class="skeleton-wrap">
           <div class="skel" style="width:45%;"></div>
           <div class="skel" style="height:120px;"></div>
@@ -1226,9 +1340,20 @@
         </div>`;
         return;
       }
-      stage.classList.remove('fade-in');
-      void stage.offsetWidth;
-      stage.classList.add('fade-in');
+
+      let transition = state.pendingTransition;
+      if (!transition && state.renderedView && state.renderedView !== state.view) {
+        const prevRank = VIEW_SPAN_ORDER[state.renderedView] ?? 3;
+        const nextRank = VIEW_SPAN_ORDER[state.view] ?? 3;
+        transition = {
+          kind: nextRank > prevRank ? 'zoom-out' : nextRank < prevRank ? 'zoom-in' : 'fade',
+          animateItems: true,
+        };
+      }
+      state.pendingTransition = null;
+
+      applyStageTransition(stage, transition);
+      state.renderedView = state.view;
 
       if (state.view === 'day') renderTimeGrid(stage, [startOfDay(state.anchorDate)]);
       else if (state.view === '4day') renderTimeGrid(stage, [0, 1, 2, 3].map((i) => addDays(startOfDay(state.anchorDate), i)));

@@ -45,6 +45,7 @@ import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.withContext
@@ -69,13 +70,31 @@ class CalendarRepository(
   val preferencesFlow: Flow<AppPreferences> = configStore.preferencesFlow
 
   val calendarsFlow: Flow<List<CalendarEntity>> =
-    activeAccountFlow.flatMapLatest { account -> dao.observeCalendars(account.id) }
+    combine(preferencesFlow, activeAccountFlow) { prefs, account ->
+        prefs.showAllAccounts to account.id
+      }
+      .flatMapLatest { (showAll, accountId) ->
+        if (showAll) dao.observeAllCalendarsAcrossAccounts()
+        else dao.observeCalendars(accountId)
+      }
 
   val eventsFlow: Flow<List<EventEntity>> =
-    activeAccountFlow.flatMapLatest { account -> dao.observeAllEvents(account.id) }
+    combine(preferencesFlow, activeAccountFlow) { prefs, account ->
+        prefs.showAllAccounts to account.id
+      }
+      .flatMapLatest { (showAll, accountId) ->
+        if (showAll) dao.observeAllEventsAcrossAccounts()
+        else dao.observeAllEvents(accountId)
+      }
 
   val deletedEventsFlow: Flow<List<EventEntity>> =
-    activeAccountFlow.flatMapLatest { account -> dao.observeDeletedEvents(account.id) }
+    combine(preferencesFlow, activeAccountFlow) { prefs, account ->
+        prefs.showAllAccounts to account.id
+      }
+      .flatMapLatest { (showAll, accountId) ->
+        if (showAll) dao.observeAllDeletedEventsAcrossAccounts()
+        else dao.observeDeletedEvents(accountId)
+      }
 
   val pendingCountFlow: Flow<Int> =
     activeAccountFlow.flatMapLatest { account -> dao.observePendingCount(account.id) }
@@ -239,7 +258,7 @@ class CalendarRepository(
     val updated =
       event.copy(
         id = event.id.ifBlank { UUID.randomUUID().toString() },
-        accountId = active.id,
+        accountId = event.accountId.ifBlank { active.id },
         updatedAt = System.currentTimeMillis(),
         syncState = SyncState.PENDING_UPSERT.name,
       )
@@ -295,7 +314,7 @@ class CalendarRepository(
     dao.upsertEvent(
       overrideEvent.copy(
         id = UUID.randomUUID().toString(),
-        accountId = active.id,
+        accountId = parentEvent.accountId.ifBlank { active.id },
         recurrenceRule = RecurrenceRule.NONE.name,
         recurrenceInterval = 1,
         recurrenceDaysOfWeek = "",
@@ -338,7 +357,7 @@ class CalendarRepository(
     val splitMaster = newEvent.copy(
       id = UUID.randomUUID().toString(),
       uid = UUID.randomUUID().toString(),
-      accountId = active.id,
+      accountId = parentEvent.accountId.ifBlank { active.id },
       seriesLinkId = linkId,
       seriesParentId = null,
       masterId = null,
@@ -406,13 +425,15 @@ class CalendarRepository(
   }
 
   suspend fun getEventsSnapshot(): List<EventEntity> {
-    val active = activeAccountFlow.first()
-    return dao.getEventsSnapshot(active.id)
+    val prefs = preferencesFlow.first()
+    return if (prefs.showAllAccounts) dao.getAllEventsAcrossAccountsSnapshot()
+    else dao.getEventsSnapshot(activeAccountFlow.first().id)
   }
 
   suspend fun getCalendarsSnapshot(): List<CalendarEntity> {
-    val active = activeAccountFlow.first()
-    return dao.getCalendarsSnapshot(active.id)
+    val prefs = preferencesFlow.first()
+    return if (prefs.showAllAccounts) dao.getAllCalendarsAcrossAccountsSnapshot()
+    else dao.getCalendarsSnapshot(activeAccountFlow.first().id)
   }
 
   suspend fun isRemindersEnabled(): Boolean = preferencesFlow.first().remindersEnabled
@@ -990,7 +1011,7 @@ class CalendarRepository(
         if (untilUtc != null && occStartUtc > untilUtc) return false
         if (count != null && totalEmitted >= count) return false
         totalEmitted++
-        val dk = DayKey(date.year, date.monthValue - 1, date.dayOfMonth)
+        val dk = DayKey(date.year, date.monthValue, date.dayOfMonth)
         if (dk in exceptions) return true
         val ov = overrideByRecId[occStartUtc]
         val finalStart = ov?.startEpochMillis ?: occStartUtc

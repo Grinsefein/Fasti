@@ -34,6 +34,7 @@ class ServerConfigStore(private val context: Context) {
     val REMINDERS_ENABLED = booleanPreferencesKey("reminders_enabled")
     val BACKGROUND_SYNC_ENABLED = booleanPreferencesKey("background_sync_enabled")
     val SYNC_INTERVAL_MINUTES = intPreferencesKey("sync_interval_minutes")
+    val SHOW_ALL_ACCOUNTS = booleanPreferencesKey("show_all_accounts")
 
     // Legacy v1 keys for automatic seamless migration
     val LEGACY_SERVER_URL = stringPreferencesKey("server_url")
@@ -112,6 +113,7 @@ class ServerConfigStore(private val context: Context) {
         remindersEnabled = prefs[Keys.REMINDERS_ENABLED] ?: true,
         backgroundSyncEnabled = prefs[Keys.BACKGROUND_SYNC_ENABLED] ?: true,
         syncIntervalMinutes = prefs[Keys.SYNC_INTERVAL_MINUTES] ?: 60,
+        showAllAccounts = prefs[Keys.SHOW_ALL_ACCOUNTS] ?: true,
       )
     }
 
@@ -203,6 +205,7 @@ class ServerConfigStore(private val context: Context) {
           remindersEnabled = prefs[Keys.REMINDERS_ENABLED] ?: true,
           backgroundSyncEnabled = prefs[Keys.BACKGROUND_SYNC_ENABLED] ?: true,
           syncIntervalMinutes = prefs[Keys.SYNC_INTERVAL_MINUTES] ?: 60,
+          showAllAccounts = prefs[Keys.SHOW_ALL_ACCOUNTS] ?: true,
         )
       val next = transform(current)
       prefs[Keys.THEME_MODE] = next.themePreference.name
@@ -214,6 +217,7 @@ class ServerConfigStore(private val context: Context) {
       prefs[Keys.REMINDERS_ENABLED] = next.remindersEnabled
       prefs[Keys.BACKGROUND_SYNC_ENABLED] = next.backgroundSyncEnabled
       prefs[Keys.SYNC_INTERVAL_MINUTES] = next.syncIntervalMinutes.coerceAtLeast(15)
+      prefs[Keys.SHOW_ALL_ACCOUNTS] = next.showAllAccounts
     }
   }
 }

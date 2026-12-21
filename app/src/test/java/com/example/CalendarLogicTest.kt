@@ -225,4 +225,54 @@ class CalendarLogicTest {
     assertEquals(original.startEpochMillis, parsed.startEpochMillis)
     assertEquals(original.endEpochMillis, parsed.endEpochMillis)
   }
+
+  @Test
+  fun buildContiguousMonthLanes_splits_recurring_and_keeps_multiday_runs() {
+    val decStart = DayKey(2026, 12, 1)
+    assertEquals("2026-12-01", decStart.toIsoDate())
+    assertEquals("2026-12-31", DayKey(2026, 12, 31).toIsoDate())
+
+    val weekly =
+      EventEntity(
+        id = "ev-weekly-month",
+        calendarId = "cal-work",
+        title = "Weekly Standup",
+        startEpochMillis = decStart.epochMillisAt(9, 0),
+        endEpochMillis = decStart.epochMillisAt(10, 0),
+        recurrenceRule = RecurrenceRule.WEEKLY.name,
+      )
+    val trip =
+      EventEntity(
+        id = "ev-trip-month",
+        calendarId = "cal-personal",
+        title = "Winter Trip",
+        startEpochMillis = DayKey(2026, 12, 10).epochMillisAt(8, 0),
+        endEpochMillis = DayKey(2026, 12, 12).epochMillisAt(18, 0),
+      )
+
+    val occs =
+      CalendarRepository.expandOccurrences(
+        events = listOf(weekly, trip),
+        rangeStart = DayKey(2026, 12, 1),
+        rangeEnd = DayKey(2026, 12, 31),
+      )
+    val lanes = com.example.ui.views.buildContiguousMonthLanes(occs)
+    val weeklyRuns = lanes.filter { it.payload.id == "ev-weekly-month" }
+    val tripRuns = lanes.filter { it.payload.id == "ev-trip-month" }
+
+    assertEquals(5, weeklyRuns.size)
+    assertTrue(weeklyRuns.all { it.startDate == it.endDateInclusive })
+    assertEquals(1, tripRuns.size)
+    assertEquals("2026-12-10", tripRuns.first().startDate)
+    assertEquals("2026-12-12", tripRuns.first().endDateInclusive)
+
+    // Verify December week packs cleanly with no DateTimeParseException
+    val packed =
+      com.example.data.layout.CalendarLayoutEngine.packMonthWeekLanes(
+        weekStart = DayKey(2026, 12, 6).toIsoDate(),
+        events = lanes,
+        maxLanes = 3,
+      )
+    assertTrue(packed.segments.any { it.payload.id == "ev-trip-month" && it.span == 3 })
+  }
 }

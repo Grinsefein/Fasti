@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.ManageAccounts
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.SyncDisabled
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
@@ -373,6 +374,31 @@ fun SettingsScreen(
                   modifier = Modifier.testTag("settings_auto_sync_switch"),
                 )
               }
+              if (!activeAccount.autoSyncEnabled) {
+                Surface(
+                  shape = RoundedCornerShape(12.dp),
+                  color = MaterialTheme.colorScheme.errorContainer,
+                  modifier = Modifier.fillMaxWidth().testTag("auto_sync_deactivated_banner"),
+                ) {
+                  Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Filled.SyncDisabled,
+                      contentDescription = null,
+                      tint = MaterialTheme.colorScheme.onErrorContainer,
+                      modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                      text = "Auto-sync is deactivated — changes won't sync automatically until you re-enable it or tap Sync Now.",
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                  }
+                }
+              }
               Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -628,6 +654,29 @@ fun SettingsScreen(
 
       // Section 4: Calendars & Granular Sharing
       SettingsSectionCard(title = "Calendars & Sharing") {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text("Show all accounts' calendars", style = MaterialTheme.typography.bodyLarge)
+            Text(
+              text = "Display events from every registered sync account in your views",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+          Spacer(modifier = Modifier.width(8.dp))
+          Switch(
+            checked = preferences.showAllAccounts,
+            onCheckedChange = { enabled ->
+              onUpdatePreferences { it.copy(showAllAccounts = enabled) }
+            },
+            modifier = Modifier.testTag("settings_show_all_accounts_switch"),
+          )
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         Text(
           text = "Tap any calendar to customize its name, color, permissions, and sharing links.",
           style = MaterialTheme.typography.bodySmall,
