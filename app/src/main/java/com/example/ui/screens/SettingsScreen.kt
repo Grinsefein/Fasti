@@ -68,6 +68,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -82,6 +85,7 @@ import com.example.data.model.DateFormatters
 import com.example.data.model.ServerConfig
 import com.example.data.model.SyncStatus
 import com.example.data.model.ThemePreference
+import com.example.ui.components.LocalThemeRevealController
 import com.example.ui.theme.EventColorOption
 import java.util.Calendar
 
@@ -218,16 +222,27 @@ fun SettingsScreen(
       // Section 1: General Calendar Preferences
       SettingsSectionCard(title = "General Calendar") {
         Text("Theme", style = MaterialTheme.typography.labelLarge)
+        val themeReveal = LocalThemeRevealController.current
         FlowRow(
           horizontalArrangement = Arrangement.spacedBy(8.dp),
           verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
           ThemePreference.entries.forEach { pref ->
+            var chipCenter by remember { mutableStateOf<Offset?>(null) }
             FilterChip(
               selected = preferences.themePreference == pref,
-              onClick = { onUpdatePreferences { it.copy(themePreference = pref) } },
+              onClick = {
+                if (preferences.themePreference != pref) {
+                  themeReveal?.prepareTransition(chipCenter)
+                }
+                onUpdatePreferences { it.copy(themePreference = pref) }
+              },
               label = { Text(pref.label) },
-              modifier = Modifier.testTag("theme_chip_${pref.name.lowercase()}"),
+              modifier =
+                Modifier.onGloballyPositioned { coords ->
+                    chipCenter = coords.boundsInRoot().center
+                  }
+                  .testTag("theme_chip_${pref.name.lowercase()}"),
             )
           }
         }

@@ -76,6 +76,7 @@ import com.example.ui.components.CalendarTopBar
 import com.example.ui.components.CreateCalendarDialog
 import com.example.ui.components.ExpressiveSpeedDialFab
 import com.example.ui.components.InlineMonthPicker
+import com.example.ui.components.ThemeRevealHost
 import com.example.ui.screens.BinScreen
 import com.example.ui.screens.EventComposerScreen
 import com.example.ui.screens.EventDetailContent
@@ -126,26 +127,28 @@ class MainActivity : ComponentActivity() {
           ThemePreference.LIGHT -> false
           ThemePreference.DARK -> true
         }
-      ChronoSelfTheme(darkTheme = darkTheme) {
-        ChronoSelfApp(viewModel = vm)
-        val icsUri = pendingIcsImport
-        if (icsUri != null) {
-          AlertDialog(
-            onDismissRequest = { pendingIcsImport = null },
-            title = { Text("Import calendar (.ics)?") },
-            text = { Text("Import events from the opened calendar file into your default calendar?") },
-            confirmButton = {
-              TextButton(
-                onClick = {
-                  vm.importIcsUri(icsUri, state.calendars.firstOrNull { it.isDefault }?.id)
-                  pendingIcsImport = null
-                }
-              ) { Text("Import") }
-            },
-            dismissButton = {
-              TextButton(onClick = { pendingIcsImport = null }) { Text("Cancel") }
-            },
-          )
+      ThemeRevealHost(darkTheme = darkTheme) {
+        ChronoSelfTheme(darkTheme = darkTheme) {
+          ChronoSelfApp(viewModel = vm)
+          val icsUri = pendingIcsImport
+          if (icsUri != null) {
+            AlertDialog(
+              onDismissRequest = { pendingIcsImport = null },
+              title = { Text("Import calendar (.ics)?") },
+              text = { Text("Import events from the opened calendar file into your default calendar?") },
+              confirmButton = {
+                TextButton(
+                  onClick = {
+                    vm.importIcsUri(icsUri, state.calendars.firstOrNull { it.isDefault }?.id)
+                    pendingIcsImport = null
+                  }
+                ) { Text("Import") }
+              },
+              dismissButton = {
+                TextButton(onClick = { pendingIcsImport = null }) { Text("Cancel") }
+              },
+            )
+          }
         }
       }
     }

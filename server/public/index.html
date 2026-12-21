@@ -240,6 +240,39 @@
       }
     }
 
+    /* Circular Ripple Clipping Theme Transition (View Transitions API + Fallback) */
+    ::view-transition-old(root),
+    ::view-transition-new(root) {
+      animation: none;
+      mix-blend-mode: normal;
+    }
+    ::view-transition-old(root) { z-index: 1; }
+    ::view-transition-new(root) { z-index: 9999; }
+
+    .theme-ripple-fallback {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 9999;
+      opacity: 0.92;
+      transition: clip-path 500ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease 300ms;
+    }
+    .theme-ripple-ring {
+      position: fixed;
+      border-radius: 50%;
+      pointer-events: none;
+      z-index: 10000;
+      border: 2px solid var(--primary);
+      opacity: 0.45;
+      transform: translate(-50%, -50%) scale(0);
+      animation: themeRippleRing 520ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+    @keyframes themeRippleRing {
+      0%   { transform: translate(-50%, -50%) scale(0); opacity: 0.55; }
+      75%  { opacity: 0.25; }
+      100% { transform: translate(-50%, -50%) scale(1); opacity: 0; }
+    }
+
     /* Skeleton Loader */
     .skeleton-wrap { padding: 20px; display: flex; flex-direction: column; gap: 14px; }
     .skel { height: 22px; border-radius: 10px; background: linear-gradient(90deg, var(--surface-variant) 25%, var(--surface-hover) 50%, var(--surface-variant) 75%); background-size: 200% 100%; animation: shimmer 1.2s infinite; }
@@ -466,7 +499,7 @@
         <option value="bin">Bin</option>
       </select>
       <button class="icon-btn" title="Import / Export .ics" onclick="openIcsModal('feed')">⇄</button>
-      <button class="icon-btn" title="Toggle theme" onclick="toggleTheme()">◐</button>
+      <button class="icon-btn" title="Toggle theme" onclick="toggleTheme(event)">◐</button>
       <button class="icon-btn" title="Keyboard shortcuts (?)" onclick="openShortcutsModal()">?</button>
       <button class="pill" onclick="signOut()">Sign out</button>
     </header>
@@ -672,6 +705,16 @@
 
       <div id="icsFeedPane">
         <div class="field"><label>Feed URL (https:// or webcal://)</label><input id="icsFeedUrl" type="url" placeholder="https://example.com/calendar.ics" /></div>
+        <details id="icsAuthDetails" style="margin-bottom:12px;border:1px solid var(--border);border-radius:12px;padding:8px 12px;background:var(--bg);">
+          <summary style="cursor:pointer;font-size:12.5px;font-weight:600;color:var(--text);">HTTP Basic Auth (optional)</summary>
+          <div style="margin-top:10px;">
+            <div class="row">
+              <div class="field" style="margin-bottom:6px;"><label for="icsAuthUser">Username</label><input id="icsAuthUser" type="text" autocomplete="off" placeholder="Username" /></div>
+              <div class="field" style="margin-bottom:6px;"><label for="icsAuthPass">Password</label><input id="icsAuthPass" type="password" autocomplete="new-password" placeholder="Password or app password" /></div>
+            </div>
+            <div style="font-size:11px;color:var(--muted);">Stored encrypted on the server and never sent back to the browser.</div>
+          </div>
+        </details>
         <div class="field"><label>Target Calendar</label><select id="icsFeedCalendar"></select></div>
         <div class="row">
           <div class="field"><label>New Calendar Name (optional)</label><input id="icsFeedName" placeholder="Holidays" /></div>
@@ -1082,11 +1125,72 @@
       document.getElementById('sidebar').classList.toggle('collapsed');
     }
 
-    function toggleTheme() {
+    function toggleTheme(ev) {
       const next = isDark() ? 'light' : 'dark';
-      document.documentElement.setAttribute('data-theme', next);
-      localStorage.setItem('cs_theme', next);
-      renderCurrentView();
+      const applyTheme = () => {
+        document.documentElement.setAttribute('data-theme', next);
+        localStorage.setItem('cs_theme', next);
+        renderCurrentView();
+      };
+
+      const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (reducedMotion) {
+        applyTheme();
+        return;
+      }
+
+      const btn = ev && ev.currentTarget ? ev.currentTarget : null;
+      const rect = btn ? btn.getBoundingClientRect() : null;
+      const cx = rect ? rect.left + rect.width / 2 : (ev && typeof ev.clientX === 'number' ? ev.clientX : window.innerWidth / 2);
+      const cy = rect ? rect.top + rect.height / 2 : (ev && typeof ev.clientY === 'number' ? ev.clientY : window.innerHeight / 2);
+      const maxRadius = Math.hypot(
+        Math.max(cx, window.innerWidth - cx),
+        Math.max(cy, window.innerHeight - cy),
+      );
+
+      // Leading ripple ring accent for tactile clarity
+      const ring = document.createElement('div');
+      ring.className = 'theme-ripple-ring';
+      ring.style.left = `${cx}px`;
+      ring.style.top = `${cy}px`;
+      ring.style.width = `${maxRadius * 2}px`;
+      ring.style.height = `${maxRadius * 2}px`;
+      document.body.appendChild(ring);
+      setTimeout(() => ring.remove(), 560);
+
+      if (typeof document.startViewTransition === 'function') {
+        const transition = document.startViewTransition(applyTheme);
+        transition.ready.then(() => {
+          document.documentElement.animate(
+            {
+              clipPath: [
+                `circle(0px at ${cx}px ${cy}px)`,
+                `circle(${maxRadius}px at ${cx}px ${cy}px)`,
+              ],
+            },
+            {
+              duration: 520,
+              easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+              pseudoElement: '::view-transition-new(root)',
+            },
+          );
+        }).catch(() => {});
+      } else {
+        // Fallback circular clip-path wipe for browsers without View Transitions API
+        const overlay = document.createElement('div');
+        overlay.className = 'theme-ripple-fallback';
+        overlay.style.background = next === 'dark' ? '#0f1115' : '#f3f6fc';
+        overlay.style.clipPath = `circle(0px at ${cx}px ${cy}px)`;
+        document.body.appendChild(overlay);
+        requestAnimationFrame(() => {
+          overlay.style.clipPath = `circle(${maxRadius}px at ${cx}px ${cy}px)`;
+          setTimeout(() => {
+            applyTheme();
+            overlay.style.opacity = '0';
+            setTimeout(() => overlay.remove(), 260);
+          }, 260);
+        });
+      }
     }
 
     function renderSidebar() {
@@ -2033,6 +2137,10 @@
 
     function closeModal(id) {
       document.getElementById(id).classList.remove('open');
+      if (id === 'icsModal') {
+        const passEl = document.getElementById('icsAuthPass');
+        if (passEl) passEl.value = '';
+      }
     }
 
     function askScope(title) {
@@ -2244,32 +2352,59 @@
     async function importFeedFromUrl() {
       const url = document.getElementById('icsFeedUrl').value.trim();
       if (!url) return showIcsFeedback('Please enter a feed URL.', true);
+      const authUserEl = document.getElementById('icsAuthUser');
+      const authPassEl = document.getElementById('icsAuthPass');
+      const authUsername = authUserEl ? authUserEl.value.trim() : '';
+      const authPassword = authPassEl ? authPassEl.value : '';
+      if ((authUsername && !authPassword) || (!authUsername && authPassword)) {
+        return showIcsFeedback('Please enter both username and password for HTTP Basic Auth, or leave both blank.', true);
+      }
+      if (authUsername.includes(':')) {
+        return showIcsFeedback('HTTP Basic Auth username cannot contain colons.', true);
+      }
+      const btn = document.getElementById('icsImportUrlBtn');
+      const origText = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = 'Importing…';
       try {
+        const payload = {
+          mode: 'url',
+          url,
+          targetCalendarId: document.getElementById('icsFeedCalendar').value || '__new__',
+          newCalendarName: document.getElementById('icsFeedName').value.trim() || null,
+          colorKey: document.getElementById('icsFeedColor').value,
+          saveFeed: document.getElementById('icsSaveFeed').checked,
+        };
+        if (authUsername && authPassword) {
+          payload.authUsername = authUsername;
+          payload.authPassword = authPassword;
+        }
         const res = await api('/api/v1/import/ics', {
           method: 'POST',
-          body: JSON.stringify({
-            url,
-            calendarId: document.getElementById('icsFeedCalendar').value || null,
-            calendarName: document.getElementById('icsFeedName').value.trim() || null,
-            colorKey: document.getElementById('icsFeedColor').value,
-            saveFeed: document.getElementById('icsSaveFeed').checked,
-          }),
+          body: JSON.stringify(payload),
         });
+        if (authPassEl) authPassEl.value = '';
         showIcsFeedback(`Imported ${res.importedCount} new, updated ${res.updatedCount} events.`, false);
         await syncAll();
-      } catch (e) { showIcsFeedback(e.message, true); }
+      } catch (e) {
+        showIcsFeedback(e.message, true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = origText;
+      }
     }
     async function importFromIcsFile() {
       const file = document.getElementById('icsFileInput').files[0];
       if (!file) return showIcsFeedback('Please choose an .ics file.', true);
       try {
-        const icsContent = await file.text();
+        const content = await file.text();
         const res = await api('/api/v1/import/ics', {
           method: 'POST',
           body: JSON.stringify({
-            icsContent,
-            calendarId: document.getElementById('icsFileCalendar').value || null,
-            calendarName: document.getElementById('icsFileName').value.trim() || file.name.replace(/\.ics$/i, ''),
+            mode: 'content',
+            content,
+            targetCalendarId: document.getElementById('icsFileCalendar').value || '__new__',
+            newCalendarName: document.getElementById('icsFileName').value.trim() || file.name.replace(/\.ics$/i, ''),
           }),
         });
         showIcsFeedback(`Imported ${res.importedCount} new, updated ${res.updatedCount} events.`, false);
@@ -2288,35 +2423,93 @@
           return;
         }
         for (const f of state.savedFeeds) {
-          const item = document.createElement('div');
-          item.className = 'ics-list-item';
+          const wrap = document.createElement('div');
+          wrap.className = 'ics-list-item';
+          wrap.style.flexDirection = 'column';
+          wrap.style.alignItems = 'stretch';
+
+          const topRow = document.createElement('div');
+          topRow.style.display = 'flex';
+          topRow.style.alignItems = 'center';
+          topRow.style.justifyContent = 'space-between';
+          topRow.style.gap = '10px';
+
           const info = document.createElement('div');
           info.style.minWidth = '0';
-          const title = document.createElement('div');
+          const titleRow = document.createElement('div');
+          titleRow.style.display = 'flex';
+          titleRow.style.alignItems = 'center';
+          titleRow.style.gap = '6px';
+          titleRow.style.flexWrap = 'wrap';
+          const title = document.createElement('span');
           title.style.fontWeight = '700';
           title.style.fontSize = '13px';
           title.textContent = f.name;
+          titleRow.appendChild(title);
+          if (f.hasAuth) {
+            const authBadge = document.createElement('span');
+            authBadge.className = 'badge';
+            authBadge.textContent = f.authUsername ? `Auth: ${f.authUsername}` : 'Basic Auth';
+            authBadge.title = 'Authenticated with HTTP Basic Auth';
+            titleRow.appendChild(authBadge);
+          }
           const meta = document.createElement('div');
           meta.style.fontSize = '11px';
           meta.style.color = 'var(--muted)';
           meta.textContent = `${f.lastEventCount} events · ${f.calendarName}`;
-          info.append(title, meta);
+          info.append(titleRow, meta);
+          if (f.lastError) {
+            const errLine = document.createElement('div');
+            errLine.style.fontSize = '11px';
+            errLine.style.color = '#d93025';
+            errLine.style.marginTop = '2px';
+            errLine.textContent = f.lastError;
+            info.appendChild(errLine);
+          }
+
           const actions = document.createElement('div');
           actions.className = 'row';
           actions.style.gap = '6px';
+          actions.style.flexShrink = '0';
+
+          const authForm = document.createElement('div');
+          authForm.className = 'hidden';
+          authForm.style.marginTop = '8px';
+          authForm.style.paddingTop = '8px';
+          authForm.style.borderTop = '1px solid var(--border)';
+
+          const authBtn = document.createElement('button');
+          authBtn.className = 'pill';
+          authBtn.style.padding = '4px 10px';
+          authBtn.style.fontSize = '12px';
+          authBtn.textContent = 'Auth';
+          authBtn.title = 'Update or clear HTTP Basic Auth credentials';
+          authBtn.onclick = () => {
+            authForm.classList.toggle('hidden');
+          };
+
           const refBtn = document.createElement('button');
           refBtn.className = 'pill';
           refBtn.style.padding = '4px 10px';
           refBtn.style.fontSize = '12px';
           refBtn.textContent = '↻';
+          refBtn.title = 'Refresh feed';
+          refBtn.setAttribute('aria-label', `Refresh ${f.name}`);
           refBtn.onclick = async () => {
+            refBtn.disabled = true;
             try {
               const r = await api(`/api/v1/feeds/${f.id}/refresh`, { method: 'POST' });
               showIcsFeedback(`Refreshed: ${r.importedCount} new, ${r.updatedCount} updated.`, false);
               await syncAll();
               loadSavedFeeds();
-            } catch (e) { showIcsFeedback(e.message, true); }
+            } catch (e) {
+              showIcsFeedback(e.message, true);
+              loadSavedFeeds();
+            } finally {
+              refBtn.disabled = false;
+            }
           };
+
           const delBtn = document.createElement('button');
           delBtn.className = 'pill danger';
           delBtn.style.padding = '4px 10px';
@@ -2328,9 +2521,93 @@
               loadSavedFeeds();
             } catch (e) { showIcsFeedback(e.message, true); }
           };
-          actions.append(refBtn, delBtn);
-          item.append(info, actions);
-          list.appendChild(item);
+
+          const formFields = document.createElement('div');
+          formFields.className = 'row';
+          formFields.style.gap = '6px';
+          const userWrap = document.createElement('div');
+          userWrap.className = 'field';
+          userWrap.style.marginBottom = '0';
+          const userInput = document.createElement('input');
+          userInput.type = 'text';
+          userInput.placeholder = 'Username';
+          userInput.autocomplete = 'off';
+          userInput.value = f.authUsername || '';
+          userWrap.appendChild(userInput);
+          const passWrap = document.createElement('div');
+          passWrap.className = 'field';
+          passWrap.style.marginBottom = '0';
+          const passInput = document.createElement('input');
+          passInput.type = 'password';
+          passInput.placeholder = f.hasAuth ? 'New password (optional)' : 'Password';
+          passInput.autocomplete = 'new-password';
+          passWrap.appendChild(passInput);
+          formFields.append(userWrap, passWrap);
+
+          const formActions = document.createElement('div');
+          formActions.className = 'row';
+          formActions.style.justifyContent = 'flex-end';
+          formActions.style.gap = '6px';
+          formActions.style.marginTop = '6px';
+
+          if (f.hasAuth) {
+            const clearBtn = document.createElement('button');
+            clearBtn.className = 'pill danger';
+            clearBtn.style.padding = '4px 10px';
+            clearBtn.style.fontSize = '12px';
+            clearBtn.textContent = 'Clear Auth';
+            clearBtn.onclick = async () => {
+              try {
+                await api(`/api/v1/feeds/${f.id}`, { method: 'PATCH', body: JSON.stringify({ clearAuth: true }) });
+                showIcsFeedback('Cleared HTTP Basic Auth credentials for feed.', false);
+                loadSavedFeeds();
+              } catch (e) { showIcsFeedback(e.message, true); }
+            };
+            formActions.appendChild(clearBtn);
+          }
+
+          const cancelBtn = document.createElement('button');
+          cancelBtn.className = 'pill';
+          cancelBtn.style.padding = '4px 10px';
+          cancelBtn.style.fontSize = '12px';
+          cancelBtn.textContent = 'Cancel';
+          cancelBtn.onclick = () => {
+            passInput.value = '';
+            authForm.classList.add('hidden');
+          };
+
+          const saveAuthBtn = document.createElement('button');
+          saveAuthBtn.className = 'pill primary';
+          saveAuthBtn.style.padding = '4px 10px';
+          saveAuthBtn.style.fontSize = '12px';
+          saveAuthBtn.textContent = 'Save Auth';
+          saveAuthBtn.onclick = async () => {
+            const u = userInput.value.trim();
+            const p = passInput.value;
+            if (!u) return showIcsFeedback('Please enter a username.', true);
+            if (u.includes(':')) return showIcsFeedback('HTTP Basic Auth username cannot contain colons.', true);
+            if (!p && !f.hasAuth) return showIcsFeedback('Please enter a password.', true);
+            saveAuthBtn.disabled = true;
+            try {
+              const body = { authUsername: u };
+              if (p) body.authPassword = p;
+              await api(`/api/v1/feeds/${f.id}`, { method: 'PATCH', body: JSON.stringify(body) });
+              passInput.value = '';
+              showIcsFeedback('Verified and updated HTTP Basic Auth credentials.', false);
+              loadSavedFeeds();
+            } catch (e) {
+              showIcsFeedback(e.message, true);
+            } finally {
+              saveAuthBtn.disabled = false;
+            }
+          };
+          formActions.append(cancelBtn, saveAuthBtn);
+          authForm.append(formFields, formActions);
+
+          actions.append(authBtn, refBtn, delBtn);
+          topRow.append(info, actions);
+          wrap.append(topRow, authForm);
+          list.appendChild(wrap);
         }
       } catch (e) { list.textContent = e.message; }
     }

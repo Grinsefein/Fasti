@@ -8,7 +8,17 @@ const http = require('node:http');
 
 const { expandEventOccurrences, parseRRule } = require('../src/time');
 const { packDayColumns, splitAcrossMidnight, packMonthWeekLanes } = require('../src/layout');
-const { buildIcsCalendar, parseIcs, normalizeFeedUrl, isBlockedIp } = require('../src/ics');
+const {
+  buildIcsCalendar,
+  parseIcs,
+  normalizeFeedUrl,
+  normalizeBasicAuth,
+  buildBasicAuthHeader,
+  shouldForwardAuthHeader,
+  encryptFeedSecret,
+  decryptFeedSecret,
+  isBlockedIp,
+} = require('../src/ics');
 const { createApp } = require('../src/index');
 
 const fixtures = JSON.parse(
@@ -136,6 +146,32 @@ test('ICS METHOD:REQUEST export/import and SSRF protection', () => {
   assert.equal(isBlockedIp('127.0.0.1'), true);
   assert.equal(isBlockedIp('10.0.0.1'), true);
   assert.equal(isBlockedIp('8.8.8.8'), false);
+  assert.throws(() => normalizeFeedUrl('https://alice:secret@example.com/feed.ics'), /HTTP Basic Auth/);
+});
+
+test('ICS feed Basic Auth validation, encrypted storage, and redirect origin guard', () => {
+  assert.equal(normalizeBasicAuth(null), null);
+  assert.equal(normalizeBasicAuth({ username: '', password: '' }), null);
+  assert.throws(() => normalizeBasicAuth({ username: 'alice', password: '' }), /password is required/);
+  assert.throws(() => normalizeBasicAuth({ username: '', password: 'pw' }), /username is required/);
+  assert.throws(() => normalizeBasicAuth({ username: 'ali:ce', password: 'pw' }), /colons/);
+  assert.throws(() => normalizeBasicAuth({ username: 'alice\r\n', password: 'pw' }), /colons|line breaks/);
+  assert.throws(() => normalizeBasicAuth({ username: 'alice', password: 'pw\n' }), /line breaks/);
+
+  const header = buildBasicAuthHeader({ username: 'alice', password: 'p:a ss' });
+  assert.equal(header, `Basic ${Buffer.from('alice:p:a ss', 'utf8').toString('base64')}`);
+
+  assert.equal(shouldForwardAuthHeader('https://cal.example.com', new URL('https://cal.example.com/v2.ics')), true);
+  assert.equal(shouldForwardAuthHeader('https://cal.example.com', new URL('https://cdn.example.net/v2.ics')), false);
+  assert.equal(shouldForwardAuthHeader('https://cal.example.com', new URL('http://cal.example.com/v2.ics')), false);
+
+  const enc1 = encryptFeedSecret('top-secret-app-password', 'server-secret-a');
+  const enc2 = encryptFeedSecret('top-secret-app-password', 'server-secret-a');
+  assert.notEqual(enc1, enc2);
+  assert.ok(!enc1.includes('top-secret-app-password'));
+  assert.equal(decryptFeedSecret(enc1, 'server-secret-a'), 'top-secret-app-password');
+  assert.throws(() => decryptFeedSecret(enc1, 'server-secret-b'));
+  assert.throws(() => decryptFeedSecret(enc1.slice(0, -2) + 'AA', 'server-secret-a'));
 });
 
 test('two-account E2E: invites, RSVP reset, free/busy, suggest, following split, 409, cursor & idempotency', async () => {

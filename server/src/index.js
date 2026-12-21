@@ -16,7 +16,14 @@ const {
   isValidTimeZone,
   MAX_EXPANSION_INSTANCES,
 } = require('./time');
-const { buildIcsCalendar, parseIcs, fetchExternalIcs } = require('./ics');
+const {
+  buildIcsCalendar,
+  parseIcs,
+  fetchExternalIcs,
+  normalizeBasicAuth,
+  encryptFeedSecret,
+  decryptFeedSecret,
+} = require('./ics');
 const {
   safeColorKey,
   resolveSharePermissions,
@@ -51,7 +58,57 @@ function deriveImportedEventId(userId, calendarId, rawUid, fallbackIndex) {
 async function createApp(opts = {}) {
   const db = await openAndInitDb(opts.dbPath || DEFAULT_DB_PATH);
   const jwtSecret = opts.jwtSecret || JWT_SECRET;
+  const feedSecret = opts.feedSecret || process.env.FEED_SECRET_KEY || jwtSecret;
   const allowRegistration = opts.allowRegistration !== undefined ? opts.allowRegistration : ALLOW_REGISTRATION;
+
+  function extractBasicAuthFromBody(body) {
+    if (!body || typeof body !== 'object') return null;
+    if (body.basicAuth && typeof body.basicAuth === 'object') {
+      return normalizeBasicAuth(body.basicAuth);
+    }
+    if (body.authUsername !== undefined || body.authPassword !== undefined) {
+      return normalizeBasicAuth({ username: body.authUsername, password: body.authPassword });
+    }
+    return null;
+  }
+
+  function buildFeedAuthColumns(basicAuth) {
+    if (!basicAuth) {
+      return { authType: null, authUsername: null, authPasswordEnc: null };
+    }
+    return {
+      authType: 'basic',
+      authUsername: basicAuth.username,
+      authPasswordEnc: encryptFeedSecret(basicAuth.password, feedSecret),
+    };
+  }
+
+  function loadFeedBasicAuth(feedRow) {
+    if (!feedRow || feedRow.auth_type !== 'basic' || !feedRow.auth_password_enc) return null;
+    try {
+      const password = decryptFeedSecret(feedRow.auth_password_enc, feedSecret);
+      return { username: feedRow.auth_username || '', password };
+    } catch {
+      throw new Error('Stored feed credentials could not be decrypted. Please re-enter the username and password.');
+    }
+  }
+
+  function serializeFeed(row, calendarName) {
+    const hasAuth = Boolean(row.auth_type === 'basic' && row.auth_password_enc);
+    return {
+      id: row.id,
+      calendarId: row.calendar_id,
+      calendarName: calendarName || row.calendar_name || 'Calendar',
+      name: row.name,
+      url: row.url,
+      hasAuth,
+      authType: hasAuth ? 'basic' : null,
+      authUsername: hasAuth ? (row.auth_username || null) : null,
+      lastSyncedAt: row.last_synced_at,
+      lastEventCount: Number(row.last_event_count || 0),
+      lastError: row.last_error || null,
+    };
+  }
 
   const app = express();
   app.use(cors());
@@ -377,31 +434,39 @@ async function createApp(opts = {}) {
       const colorKey = safeColorKey(req.body.colorKey || 'peacock');
       const tzid = isValidTimeZone(req.body.tzid) ? req.body.tzid : 'UTC';
       const sourceUrl = req.body.sourceUrl ? String(req.body.sourceUrl).trim() : null;
+      const basicAuth = sourceUrl ? extractBasicAuthFromBody(req.body) : null;
       const allowedKinds = new Set(['primary', 'secondary', 'subscribed', 'birthdays', 'holidays']);
       const kind = sourceUrl ? 'subscribed' : (allowedKinds.has(req.body.kind) ? req.body.kind : 'secondary');
 
+      let fetched = null;
+      let parsedFeed = null;
+      if (sourceUrl) {
+        fetched = await fetchExternalIcs(sourceUrl, { basicAuth });
+        parsedFeed = parseIcs(fetched.body);
+      }
+
+      const persistedSourceUrl = fetched ? fetched.finalUrl : sourceUrl;
       await db.run(
         `INSERT INTO calendars (id, user_id, name, color_key, tzid, kind, source_url, is_default, visible_default, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, 0, 1, ?)`,
-        [id, req.user.id, name, colorKey, tzid, kind, sourceUrl, now]
+        [id, req.user.id, name, colorKey, tzid, kind, persistedSourceUrl, now]
       );
       await recordChange(db, id, null, 'calendar_upsert', now);
 
       let importedCount = 0;
-      if (sourceUrl) {
-        const fetched = await fetchExternalIcs(sourceUrl);
-        const parsed = parseIcs(fetched.body);
-        const counts = await upsertImportedEvents({ user: req.user, calendarId: id, colorKey, parsedEvents: parsed.events });
+      if (fetched && parsedFeed) {
+        const counts = await upsertImportedEvents({ user: req.user, calendarId: id, colorKey, parsedEvents: parsedFeed.events });
         importedCount = counts.importedCount + counts.updatedCount;
+        const authCols = buildFeedAuthColumns(basicAuth);
         await db.run(
-          `INSERT INTO external_feeds (id, user_id, calendar_id, name, url, last_synced_at, last_event_count, last_error, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
-          [crypto.randomUUID(), req.user.id, id, name, fetched.finalUrl, now, importedCount, now]
+          `INSERT INTO external_feeds (id, user_id, calendar_id, name, url, auth_type, auth_username, auth_password_enc, last_synced_at, last_event_count, last_error, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
+          [crypto.randomUUID(), req.user.id, id, name, fetched.finalUrl, authCols.authType, authCols.authUsername, authCols.authPasswordEnc, now, importedCount, now]
         );
       }
 
       res.status(201).json({
-        calendar: { id, ownerId: req.user.id, name, colorKey, tzid, kind, sourceUrl, isDefault: false, visibleDefault: true, shareRole: 'OWNER', sharePermissions: resolveSharePermissions('OWNER', null), updatedAt: now },
+        calendar: { id, ownerId: req.user.id, name, colorKey, tzid, kind, sourceUrl: persistedSourceUrl, hasAuth: Boolean(basicAuth), isDefault: false, visibleDefault: true, shareRole: 'OWNER', sharePermissions: resolveSharePermissions('OWNER', null), updatedAt: now },
         importedCount,
       });
     } catch (err) {
@@ -1270,19 +1335,21 @@ async function createApp(opts = {}) {
 
   async function handleImportIcs(req, res) {
     try {
-      const mode = req.body.mode === 'url' ? 'url' : 'content';
-      const requestedTarget = String(req.body.targetCalendarId || '__new__').trim();
-      const requestedName = String(req.body.newCalendarName || '').trim().slice(0, 60);
+      const hasUrlField = req.body.url !== undefined && String(req.body.url || '').trim() !== '';
+      const mode = req.body.mode === 'url' || (!req.body.mode && hasUrlField) ? 'url' : 'content';
+      const requestedTarget = String(req.body.targetCalendarId || req.body.calendarId || '__new__').trim();
+      const requestedName = String(req.body.newCalendarName || req.body.calendarName || '').trim().slice(0, 60);
       const requestedColor = safeColorKey(req.body.colorKey || 'peacock');
       const saveFeed = Boolean(req.body.saveFeed);
+      const basicAuth = mode === 'url' ? extractBasicAuthFromBody(req.body) : null;
       let rawIcs = '';
       let finalFeedUrl = null;
       if (mode === 'url') {
-        const fetched = await fetchExternalIcs(req.body.url);
+        const fetched = await fetchExternalIcs(req.body.url, { basicAuth });
         rawIcs = fetched.body;
         finalFeedUrl = fetched.finalUrl;
       } else {
-        rawIcs = String(req.body.content || '');
+        rawIcs = String(req.body.content !== undefined ? req.body.content : (req.body.icsContent || ''));
         if (!rawIcs.trim()) return res.status(400).json({ error: 'Please select an .ics file to import.' });
       }
       const parsed = parseIcs(rawIcs);
@@ -1311,12 +1378,24 @@ async function createApp(opts = {}) {
       if (mode === 'url' && saveFeed && finalFeedUrl) {
         const feedId = crypto.randomUUID();
         const feedName = requestedName || parsed.calendarName || targetCal.name;
+        const authCols = buildFeedAuthColumns(basicAuth);
         await db.run(
-          `INSERT INTO external_feeds (id, user_id, calendar_id, name, url, last_synced_at, last_event_count, last_error, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
-          [feedId, req.user.id, targetCal.id, feedName, finalFeedUrl, now, parsed.events.length, now]
+          `INSERT INTO external_feeds (id, user_id, calendar_id, name, url, auth_type, auth_username, auth_password_enc, last_synced_at, last_event_count, last_error, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
+          [feedId, req.user.id, targetCal.id, feedName, finalFeedUrl, authCols.authType, authCols.authUsername, authCols.authPasswordEnc, now, parsed.events.length, now]
         );
-        feed = { id: feedId, calendarId: targetCal.id, name: feedName, url: finalFeedUrl, lastSyncedAt: now, lastEventCount: parsed.events.length, lastError: null };
+        feed = serializeFeed({
+          id: feedId,
+          calendar_id: targetCal.id,
+          name: feedName,
+          url: finalFeedUrl,
+          auth_type: authCols.authType,
+          auth_username: authCols.authUsername,
+          auth_password_enc: authCols.authPasswordEnc,
+          last_synced_at: now,
+          last_event_count: parsed.events.length,
+          last_error: null,
+        }, targetCal.name);
       }
       res.status(201).json({
         importedCount: counts.importedCount,
@@ -1341,19 +1420,84 @@ async function createApp(opts = {}) {
   app.get('/api/v1/feeds', authMiddleware, async (req, res) => {
     try {
       const rows = await db.all(
-        `SELECT f.*, c.name AS calendar_name FROM external_feeds f
+        `SELECT f.id, f.calendar_id, f.name, f.url, f.auth_type, f.auth_username, f.auth_password_enc,
+                f.last_synced_at, f.last_event_count, f.last_error, f.created_at,
+                c.name AS calendar_name
+         FROM external_feeds f
          LEFT JOIN calendars c ON c.id = f.calendar_id
          WHERE f.user_id = ? ORDER BY f.created_at DESC`,
         [req.user.id]
       );
       res.json({
-        feeds: rows.map((r) => ({
-          id: r.id, calendarId: r.calendar_id, calendarName: r.calendar_name || 'Calendar',
-          name: r.name, url: r.url, lastSyncedAt: r.last_synced_at,
-          lastEventCount: Number(r.last_event_count || 0), lastError: r.last_error || null,
-        })),
+        feeds: rows.map((r) => serializeFeed(r, r.calendar_name)),
       });
     } catch (err) { res.status(500).json({ error: err.message }); }
+  });
+
+  app.patch('/api/v1/feeds/:id', authMiddleware, async (req, res) => {
+    try {
+      const feed = await db.get('SELECT * FROM external_feeds WHERE id = ? AND user_id = ?', [req.params.id, req.user.id]);
+      if (!feed) return res.status(404).json({ error: 'Feed subscription not found.' });
+
+      const nextName = req.body.name !== undefined
+        ? (String(req.body.name || '').trim().slice(0, 60) || feed.name)
+        : feed.name;
+      const clearAuth = Boolean(req.body.clearAuth);
+      const hasAuthUpdate = clearAuth || req.body.basicAuth !== undefined || req.body.authUsername !== undefined || req.body.authPassword !== undefined;
+
+      let nextAuthCols = {
+        authType: feed.auth_type || null,
+        authUsername: feed.auth_username || null,
+        authPasswordEnc: feed.auth_password_enc || null,
+      };
+      let authToVerify = null;
+
+      if (clearAuth) {
+        nextAuthCols = { authType: null, authUsername: null, authPasswordEnc: null };
+      } else if (hasAuthUpdate) {
+        const rawInput = (req.body.basicAuth && typeof req.body.basicAuth === 'object')
+          ? req.body.basicAuth
+          : { username: req.body.authUsername, password: req.body.authPassword };
+        const suppliedUser = rawInput.username !== undefined ? String(rawInput.username || '').trim() : '';
+        const suppliedPass = rawInput.password !== undefined ? String(rawInput.password || '') : '';
+        if (!suppliedUser && !suppliedPass) {
+          return res.status(400).json({ error: 'Provide a username and password, or choose Clear Auth.' });
+        }
+        let effectivePass = suppliedPass;
+        if (!effectivePass && feed.auth_type === 'basic' && feed.auth_password_enc) {
+          effectivePass = loadFeedBasicAuth(feed).password;
+        }
+        const effectiveAuth = normalizeBasicAuth({
+          username: suppliedUser || feed.auth_username || '',
+          password: effectivePass,
+        });
+        authToVerify = effectiveAuth;
+        nextAuthCols = buildFeedAuthColumns(effectiveAuth);
+      }
+
+      if (authToVerify && req.body.verify !== false) {
+        await fetchExternalIcs(feed.url, { basicAuth: authToVerify });
+      }
+
+      await db.run(
+        `UPDATE external_feeds
+         SET name = ?, auth_type = ?, auth_username = ?, auth_password_enc = ?, last_error = NULL
+         WHERE id = ? AND user_id = ?`,
+        [nextName, nextAuthCols.authType, nextAuthCols.authUsername, nextAuthCols.authPasswordEnc, feed.id, req.user.id]
+      );
+      const updated = await db.get(
+        `SELECT f.id, f.calendar_id, f.name, f.url, f.auth_type, f.auth_username, f.auth_password_enc,
+                f.last_synced_at, f.last_event_count, f.last_error, f.created_at,
+                c.name AS calendar_name
+         FROM external_feeds f
+         LEFT JOIN calendars c ON c.id = f.calendar_id
+         WHERE f.id = ? AND f.user_id = ?`,
+        [feed.id, req.user.id]
+      );
+      res.json({ feed: serializeFeed(updated, updated.calendar_name), verified: Boolean(authToVerify && req.body.verify !== false) });
+    } catch (err) {
+      res.status(400).json({ error: err.message || 'Failed to update feed settings.' });
+    }
   });
 
   app.post('/api/v1/feeds/:id/refresh', authMiddleware, async (req, res) => {
@@ -1364,7 +1508,8 @@ async function createApp(opts = {}) {
       if (!access.calendar || access.calendar.deleted_at != null || !access.permissions || !access.permissions.canCreate) {
         return res.status(403).json({ error: 'Target calendar is no longer writable or was deleted.' });
       }
-      const fetched = await fetchExternalIcs(feed.url);
+      const basicAuth = loadFeedBasicAuth(feed);
+      const fetched = await fetchExternalIcs(feed.url, { basicAuth });
       const parsed = parseIcs(fetched.body);
       const counts = await upsertImportedEvents({ user: req.user, calendarId: access.calendar.id, colorKey: access.calendar.color_key || 'peacock', parsedEvents: parsed.events });
       const now = Date.now();

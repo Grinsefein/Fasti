@@ -1,5 +1,6 @@
 'use strict';
 
+const crypto = require('crypto');
 const dns = require('dns').promises;
 const net = require('net');
 const http = require('http');
@@ -480,12 +481,76 @@ function normalizeFeedUrl(rawUrl) {
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new Error('Only http://, https://, webcal://, and webcals:// URLs are supported.');
   }
-  if (parsed.username || parsed.password) throw new Error('Embedded credentials in feed URLs are not allowed.');
+  if (parsed.username || parsed.password) {
+    throw new Error('Embedded credentials in feed URLs are not allowed. Use the HTTP Basic Auth fields instead.');
+  }
   const hostname = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
   if (!hostname || hostname === 'localhost' || hostname.endsWith('.localhost') || hostname.endsWith('.local')) {
     throw new Error('Private or local network feed URLs are not allowed.');
   }
   return { parsed, hostname };
+}
+
+function deriveFeedEncryptionKey(secret) {
+  if (!secret || typeof secret !== 'string') {
+    throw new Error('Server encryption secret is not configured.');
+  }
+  return crypto.createHash('sha256').update(`chronoself:feed-auth:v1:${secret}`).digest();
+}
+
+function encryptFeedSecret(plain, secret) {
+  const key = deriveFeedEncryptionKey(secret);
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const ct = Buffer.concat([cipher.update(String(plain), 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `v1:${iv.toString('base64')}:${tag.toString('base64')}:${ct.toString('base64')}`;
+}
+
+function decryptFeedSecret(payload, secret) {
+  const raw = String(payload || '');
+  const parts = raw.split(':');
+  if (parts.length !== 4 || parts[0] !== 'v1') {
+    throw new Error('Invalid encrypted credential format.');
+  }
+  const key = deriveFeedEncryptionKey(secret);
+  const iv = Buffer.from(parts[1], 'base64');
+  const tag = Buffer.from(parts[2], 'base64');
+  const ct = Buffer.from(parts[3], 'base64');
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(ct), decipher.final()]).toString('utf8');
+}
+
+function normalizeBasicAuth(input) {
+  if (!input || typeof input !== 'object') return null;
+  const untrimmedUser = input.username != null ? String(input.username) : '';
+  if (/[\r\n:]/.test(untrimmedUser)) {
+    throw new Error('HTTP Basic Auth username cannot contain colons or line breaks.');
+  }
+  const rawUser = untrimmedUser.trim();
+  const rawPass = input.password != null ? String(input.password) : '';
+  if (!rawUser && !rawPass) return null;
+  if (!rawUser) throw new Error('HTTP Basic Auth username is required when a password is provided.');
+  if (!rawPass) throw new Error('HTTP Basic Auth password is required when a username is provided.');
+  if (rawUser.length > 256 || rawPass.length > 1024) {
+    throw new Error('HTTP Basic Auth credentials exceed maximum allowed length.');
+  }
+  if (/[\r\n]/.test(rawPass)) {
+    throw new Error('HTTP Basic Auth password cannot contain line breaks.');
+  }
+  return { username: rawUser, password: rawPass };
+}
+
+function buildBasicAuthHeader(basicAuth) {
+  const auth = normalizeBasicAuth(basicAuth);
+  if (!auth) return null;
+  return `Basic ${Buffer.from(`${auth.username}:${auth.password}`, 'utf8').toString('base64')}`;
+}
+
+function shouldForwardAuthHeader(initialOrigin, nextParsedUrl) {
+  if (!initialOrigin || !nextParsedUrl || !nextParsedUrl.origin) return false;
+  return nextParsedUrl.origin === initialOrigin;
 }
 
 async function resolveAndValidateHost(hostname) {
@@ -504,17 +569,21 @@ async function resolveAndValidateHost(hostname) {
   return { address: records[0].address, family: records[0].family };
 }
 
-function requestOncePinned(parsedUrl, resolvedIp) {
+function requestOncePinned(parsedUrl, resolvedIp, authHeader = null) {
   return new Promise((resolve, reject) => {
     const client = parsedUrl.protocol === 'https:' ? https : http;
+    const headers = {
+      'User-Agent': 'ChronoSelf-Calendar/3.0',
+      Accept: 'text/calendar, text/plain, */*',
+    };
+    if (authHeader) {
+      headers.Authorization = authHeader;
+    }
     const req = client.request(
       parsedUrl,
       {
         method: 'GET',
-        headers: {
-          'User-Agent': 'ChronoSelf-Calendar/3.0',
-          Accept: 'text/calendar, text/plain, */*',
-        },
+        headers,
         lookup: (_host, opts, cb) => {
           if (opts && opts.all) cb(null, [{ address: resolvedIp.address, family: resolvedIp.family }]);
           else cb(null, resolvedIp.address, resolvedIp.family);
@@ -526,6 +595,16 @@ function requestOncePinned(parsedUrl, resolvedIp) {
         if (status >= 300 && status < 400 && res.headers.location) {
           res.resume();
           resolve({ redirect: res.headers.location, status });
+          return;
+        }
+        if (status === 401) {
+          res.resume();
+          reject(new Error('Feed authentication failed (HTTP 401). Check your HTTP Basic Auth username and password.'));
+          return;
+        }
+        if (status === 403) {
+          res.resume();
+          reject(new Error('Feed access denied (HTTP 403). Check your HTTP Basic Auth credentials or feed permissions.'));
           return;
         }
         if (status < 200 || status >= 300) {
@@ -553,12 +632,20 @@ function requestOncePinned(parsedUrl, resolvedIp) {
   });
 }
 
-async function fetchExternalIcs(rawUrl) {
+async function fetchExternalIcs(rawUrl, options = {}) {
+  const authHeader = buildBasicAuthHeader(options && options.basicAuth);
   let currentRaw = String(rawUrl || '').trim();
+  let initialOrigin = null;
+  let allowAuth = Boolean(authHeader);
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     const { parsed, hostname } = normalizeFeedUrl(currentRaw);
+    if (hop === 0) {
+      initialOrigin = parsed.origin;
+    } else if (allowAuth && !shouldForwardAuthHeader(initialOrigin, parsed)) {
+      allowAuth = false;
+    }
     const resolvedIp = await resolveAndValidateHost(hostname);
-    const result = await requestOncePinned(parsed, resolvedIp);
+    const result = await requestOncePinned(parsed, resolvedIp, allowAuth ? authHeader : null);
     if (result.redirect) {
       if (hop === MAX_REDIRECTS) throw new Error('Too many redirects while fetching external feed.');
       currentRaw = new URL(result.redirect, parsed).toString();
@@ -577,6 +664,11 @@ module.exports = {
   buildIcsCalendar,
   parseIcs,
   normalizeFeedUrl,
+  normalizeBasicAuth,
+  buildBasicAuthHeader,
+  shouldForwardAuthHeader,
+  encryptFeedSecret,
+  decryptFeedSecret,
   fetchExternalIcs,
   isBlockedIp,
 };

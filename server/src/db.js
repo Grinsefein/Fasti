@@ -162,6 +162,9 @@ async function openAndInitDb(dbPath = DEFAULT_DB_PATH) {
       calendar_id TEXT NOT NULL,
       name TEXT NOT NULL,
       url TEXT NOT NULL,
+      auth_type TEXT,
+      auth_username TEXT,
+      auth_password_enc TEXT,
       last_synced_at INTEGER,
       last_event_count INTEGER NOT NULL DEFAULT 0,
       last_error TEXT,
@@ -217,6 +220,9 @@ async function openAndInitDb(dbPath = DEFAULT_DB_PATH) {
     'ALTER TABLE events ADD COLUMN organizer_email TEXT',
     'ALTER TABLE events ADD COLUMN sequence INTEGER NOT NULL DEFAULT 0',
     'ALTER TABLE events ADD COLUMN created_at INTEGER',
+    'ALTER TABLE external_feeds ADD COLUMN auth_type TEXT',
+    'ALTER TABLE external_feeds ADD COLUMN auth_username TEXT',
+    'ALTER TABLE external_feeds ADD COLUMN auth_password_enc TEXT',
   ];
   for (const sql of alters) {
     try {
