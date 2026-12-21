@@ -41,7 +41,10 @@ export function registerRsvpController(app: any, deps: FastiControllerDeps): voi
       if (!ev) return res.status(404).json({ error: 'Event not found' });
 
       const uid = ev.uid || ev.id;
-      const related = await db.all('SELECT id, calendar_id FROM events WHERE uid = ?', [uid]);
+      const related = await db.all(
+        'SELECT id, calendar_id FROM events WHERE uid = ? AND organizer_id IS ?',
+        [uid, ev.organizer_id],
+      );
       const now = Date.now();
       let updatedRows = 0;
       for (const r of related) {
@@ -99,10 +102,13 @@ export function registerRsvpController(app: any, deps: FastiControllerDeps): voi
       const comment = String(req.body.comment || '').slice(0, 300);
       const att = await db.get('SELECT * FROM attendees WHERE rsvp_token = ? LIMIT 1', [req.params.token]);
       if (!att) return res.status(404).send('Invitation link not found.');
-      const ev = await db.get('SELECT uid, id FROM events WHERE id = ?', [att.event_id]);
+      const ev = await db.get('SELECT uid, id, organizer_id FROM events WHERE id = ?', [att.event_id]);
       if (!ev) return res.status(404).send('Event not found.');
       const now = Date.now();
-      const related = await db.all('SELECT id, calendar_id FROM events WHERE uid = ?', [ev.uid || ev.id]);
+      const related = await db.all(
+        'SELECT id, calendar_id FROM events WHERE uid = ? AND organizer_id IS ?',
+        [ev.uid || ev.id, ev.organizer_id],
+      );
       for (const r of related) {
         await db.run('UPDATE attendees SET partstat = ?, comment = ? WHERE event_id = ? AND LOWER(email) = LOWER(?)', [partstat, comment, r.id, att.email]);
         await db.run('UPDATE events SET updated_at = ? WHERE id = ?', [now, r.id]);

@@ -285,6 +285,7 @@ export async function syncAttendeesAndCopies(
   // Copy per calendar for internal invitees (same uid, personal calendar/color/alarms/RSVP)
   const now = Date.now();
   const uid = organizerEvent.uid || organizerEvent.id;
+  const organizerId = organizerEvent.organizer_id || (organizerUser ? organizerUser.id : null);
   for (const row of finalAttRows) {
     if (!row.user_id || (organizerUser && row.user_id === organizerUser.id)) continue;
     const primaryCal = await db.get(
@@ -294,8 +295,8 @@ export async function syncAttendeesAndCopies(
     );
     if (!primaryCal) continue;
     const existingCopy = await db.get(
-      'SELECT * FROM events WHERE uid = ? AND user_id = ? AND deleted_at IS NULL',
-      [uid, row.user_id],
+      'SELECT * FROM events WHERE uid = ? AND user_id = ? AND organizer_id IS ? AND deleted_at IS NULL',
+      [uid, row.user_id, organizerId],
     );
     if (existingCopy) {
       await db.run(

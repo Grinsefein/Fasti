@@ -287,6 +287,79 @@ test('two-account E2E: invites, RSVP reset, free/busy, suggest, following split,
     const invRes = await req('GET', `/api/calendar/events/${masterId}/invite.ics`, aliceToken);
     assert.equal(invRes.status, 200);
     assert.ok(invRes.text.includes('METHOD:REQUEST'));
+
+    // 12. UID collisions must not overwrite, alter RSVP for, or cancel another organizer's event
+    const collisionUid = 'shared-known-uid';
+    const bobOwnEventRes = await req('POST', '/api/calendar/events', bobToken, {
+      uid: collisionUid,
+      title: 'Bob independent event',
+      startUtc: start1,
+      endUtc: start1 + 3600_000,
+      attendees: ['bob@test.local'],
+    });
+    assert.equal(bobOwnEventRes.status, 201);
+    const bobOwnEventId = bobOwnEventRes.json.event.id;
+    const alicePrivateEventRes = await req('POST', '/api/calendar/events', aliceToken, {
+      uid: collisionUid,
+      title: 'Private planning',
+      description: 'Sensitive description',
+      location: 'Secret Room',
+      meetingUrl: 'https://private.example.test/meeting',
+      startUtc: start1 + 2 * 3600_000,
+      endUtc: start1 + 3 * 3600_000,
+      visibility: 'private',
+      attendees: ['alice@test.local', 'bob@test.local'],
+    });
+    assert.equal(alicePrivateEventRes.status, 201);
+    const alicePrivateEventId = alicePrivateEventRes.json.event.id;
+
+    const bobOwnEvent = await db.get('SELECT * FROM events WHERE id = ?', [bobOwnEventId]);
+    assert.equal(bobOwnEvent.title, 'Bob independent event');
+    assert.equal(bobOwnEvent.organizer_id, bobReg.json.user.id);
+    const aliceInviteeCopy = await db.get(
+      'SELECT * FROM events WHERE uid = ? AND user_id = ? AND organizer_id = ?',
+      [collisionUid, bobReg.json.user.id, aliceReg.json.user.id],
+    );
+    assert.ok(aliceInviteeCopy);
+
+    const collisionRsvp = await req('POST', `/api/calendar/events/${aliceInviteeCopy.id}/rsvp`, bobToken, { partstat: 'declined' });
+    assert.equal(collisionRsvp.status, 200);
+    const bobOwnAttendee = await db.get('SELECT partstat FROM attendees WHERE event_id = ? AND LOWER(email) = ?', [bobOwnEventId, 'bob@test.local']);
+    assert.equal(bobOwnAttendee.partstat, 'accepted');
+    const rsvpToken = await db.get('SELECT rsvp_token FROM attendees WHERE event_id = ? AND LOWER(email) = ?', [alicePrivateEventId, 'bob@test.local']);
+    const tokenRsvp = await req('POST', `/rsvp/${rsvpToken.rsvp_token}`, null, { partstat: 'tentative' });
+    assert.equal(tokenRsvp.status, 200);
+    const bobOwnAttendeeAfterTokenRsvp = await db.get('SELECT partstat FROM attendees WHERE event_id = ? AND LOWER(email) = ?', [bobOwnEventId, 'bob@test.local']);
+    assert.equal(bobOwnAttendeeAfterTokenRsvp.partstat, 'accepted');
+
+    const aliceCalendar = await db.get('SELECT calendar_id FROM events WHERE id = ?', [alicePrivateEventId]);
+    const publicLinkRes = await req('POST', `/api/v1/calendars/${aliceCalendar.calendar_id}/public-link`, aliceToken, { enabled: true });
+    assert.equal(publicLinkRes.status, 200);
+    const publicSlug = publicLinkRes.json.publicSlug;
+    const publicHtml = await req('GET', `/public/${publicSlug}`, null);
+    assert.equal(publicHtml.status, 200);
+    assert.ok(publicHtml.text.includes('Busy'));
+    assert.ok(!publicHtml.text.includes('Private planning'));
+    assert.ok(!publicHtml.text.includes('Sensitive description'));
+    assert.ok(!publicHtml.text.includes('Secret Room'));
+
+    const publicIcs = await req('GET', `/public/${publicSlug}.ics`, null);
+    assert.equal(publicIcs.status, 200);
+    assert.ok(publicIcs.text.includes('SUMMARY:Busy'));
+    assert.ok(!publicIcs.text.includes('Private planning'));
+    assert.ok(!publicIcs.text.includes('Sensitive description'));
+    assert.ok(!publicIcs.text.includes('Secret Room'));
+    assert.ok(!publicIcs.text.includes('private.example.test'));
+    assert.ok(!publicIcs.text.includes('CLASS:PRIVATE'));
+
+    const ownerExport = await req('GET', '/api/v1/export/all.ics', aliceToken);
+    assert.equal(ownerExport.status, 200);
+    assert.ok(ownerExport.text.includes('SUMMARY:Private planning'));
+
+    const deletePrivateEvent = await req('DELETE', `/api/calendar/events/${alicePrivateEventId}`, aliceToken);
+    assert.equal(deletePrivateEvent.status, 200);
+    const bobOwnEventAfterDelete = await db.get('SELECT status FROM events WHERE id = ?', [bobOwnEventId]);
+    assert.equal(bobOwnEventAfterDelete.status, 'confirmed');
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await db.close();

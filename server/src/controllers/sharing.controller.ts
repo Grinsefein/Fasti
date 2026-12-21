@@ -441,7 +441,12 @@ export function registerSharingController(app: any, deps: FastiControllerDeps): 
       const { calendar: cal, link } = resolved;
       if (!link.allowIcs) return res.status(403).send('iCal (.ics) feed is disabled for this share link.');
       const events = await db.all('SELECT * FROM events WHERE calendar_id = ? AND deleted_at IS NULL ORDER BY start_epoch_millis ASC', [cal.id]);
-      const ics = buildIcsCalendar({ calendarName: cal.name, events, defaultFreeBusy: link.detailLevel === 'FREE_BUSY' });
+      const ics = buildIcsCalendar({
+        calendarName: cal.name,
+        events,
+        defaultFreeBusy: link.detailLevel === 'FREE_BUSY',
+        hidePrivate: true,
+      });
       res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
       res.send(ics);
     } catch (err: any) { res.status(500).send(err.message); }
@@ -455,11 +460,12 @@ export function registerSharingController(app: any, deps: FastiControllerDeps): 
       const isFreeBusy = link.detailLevel === 'FREE_BUSY';
       const events = await db.all('SELECT * FROM events WHERE calendar_id = ? AND deleted_at IS NULL ORDER BY start_epoch_millis ASC', [cal.id]);
       const itemsHtml = events.map((e) => {
-        const displayTitle = isFreeBusy ? 'Busy' : e.title;
+        const hideDetails = isFreeBusy || String(e.visibility || '').toLowerCase() === 'private';
+        const displayTitle = hideDetails ? 'Busy' : e.title;
         return `<div style="padding:12px 14px;margin-bottom:8px;border-radius:12px;background:#edf2fa;border-left:4px solid #0b57d0;">
           <div style="font-weight:600;">${escapeHtml(displayTitle)}</div>
           <div style="font-size:12px;color:#5f6368;">${new Date(e.start_epoch_millis).toLocaleString()} – ${new Date(e.end_epoch_millis).toLocaleTimeString()}</div>
-          ${!isFreeBusy && e.location ? `<div style="font-size:12px;color:#444;">${escapeHtml(e.location)}</div>` : ''}
+          ${!hideDetails && e.location ? `<div style="font-size:12px;color:#444;">${escapeHtml(e.location)}</div>` : ''}
         </div>`;
       }).join('');
       res.send(`<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(cal.name)} — ChronoSelf</title></head>

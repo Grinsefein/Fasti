@@ -90,7 +90,10 @@ export function registerCalendarEventDeleteRoutes(app: any, deps: FastiControlle
         await recordChange(db, target.calendar_id, o.id, 'delete', now);
       }
       if (target.uid && target.organizer_id === req.user.id) {
-        await db.run("UPDATE events SET status = 'cancelled', updated_at = ? WHERE uid = ? AND id != ?", [now, target.uid, target.id]);
+        await db.run(
+          "UPDATE events SET status = 'cancelled', updated_at = ? WHERE uid = ? AND organizer_id = ? AND id != ?",
+          [now, target.uid, target.organizer_id, target.id],
+        );
       }
       await recordChange(db, target.calendar_id, target.id, 'delete', now);
       res.json({ deleted: true, scope: 'all', masterId: target.id });

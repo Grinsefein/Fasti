@@ -65,6 +65,7 @@ function buildIcsCalendar({
   calendarNameMap = null,
   freeBusyCalIds = null,
   defaultFreeBusy = false,
+  hidePrivate = false,
   includeCalendarMeta = false,
   method = 'PUBLISH',
   attendeesByEvent = null,
@@ -82,7 +83,7 @@ function buildIcsCalendar({
 
   for (const e of events) {
     const isFreeBusy = defaultFreeBusy || (freeBusyCalIds && freeBusyCalIds.has(e.calendar_id));
-    const isPrivate = !isFreeBusy && e.visibility === 'private' && defaultFreeBusy;
+    const isPrivate = hidePrivate && !isFreeBusy && String(e.visibility || '').toLowerCase() === 'private';
     const hideDetails = isFreeBusy || isPrivate;
     const uid = e.uid || `${e.id}@chronoself`;
     const sourceCalName = calendarNameMap ? calendarNameMap.get(e.calendar_id) : null;
@@ -122,9 +123,9 @@ function buildIcsCalendar({
     if (!hideDetails && e.description) lines.push(`DESCRIPTION:${escapeIcsText(e.description)}`);
     if (!hideDetails && e.location) lines.push(`LOCATION:${escapeIcsText(e.location)}`);
     if (!hideDetails && e.meeting_url) lines.push(`URL:${e.meeting_url}`);
-    if (e.status) lines.push(`STATUS:${String(e.status).toUpperCase()}`);
-    if (e.transparency) lines.push(`TRANSP:${String(e.transparency).toUpperCase()}`);
-    if (e.visibility && e.visibility !== 'default') lines.push(`CLASS:${String(e.visibility).toUpperCase()}`);
+    if (!hideDetails && e.status) lines.push(`STATUS:${String(e.status).toUpperCase()}`);
+    if (!hideDetails && e.transparency) lines.push(`TRANSP:${String(e.transparency).toUpperCase()}`);
+    if (!hideDetails && e.visibility && e.visibility !== 'default') lines.push(`CLASS:${String(e.visibility).toUpperCase()}`);
 
     if (includeCalendarMeta && sourceCalName) {
       lines.push(`CATEGORIES:${escapeIcsText(sourceCalName)}`);
