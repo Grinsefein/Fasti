@@ -143,7 +143,9 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
       repository.calendarsFlow,
       repository.eventsFlow,
     ) { accounts, activeAccount, prefs, calendars, events ->
-      DataTuple(accounts, activeAccount, prefs, calendars, events)
+      val visibleCalIds = calendars.asSequence().filter { it.isVisible }.map { it.id }.toSet()
+      val visibleEvents = events.filter { it.calendarId in visibleCalIds }
+      DataTuple(accounts, activeAccount, prefs, calendars, events, visibleEvents)
     }
 
   private val navUiFlow =
@@ -193,8 +195,7 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
         secondary ->
         val deletedEvents = secondary.deletedEvents
         val pending = secondary.pendingCount
-        val visibleCalIds = data.calendars.filter { it.isVisible }.map { it.id }.toSet()
-        val visibleEvents = data.events.filter { it.calendarId in visibleCalIds }
+        val visibleEvents = data.visibleEvents
         val detailEvent = modal.detailId?.let { id -> data.events.firstOrNull { it.id == id } }
         val config = data.activeAccount.toServerConfig()
         val liveShareTarget =
@@ -1392,6 +1393,7 @@ private data class DataTuple(
   val preferences: AppPreferences,
   val calendars: List<CalendarEntity>,
   val events: List<EventEntity>,
+  val visibleEvents: List<EventEntity>,
 )
 
 private data class NavTuple(

@@ -2,6 +2,7 @@ package com.lateinlabs.chronoself.ui.views
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -43,12 +44,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -66,6 +69,8 @@ import com.lateinlabs.chronoself.data.model.RecurrenceRule
 import com.lateinlabs.chronoself.data.repository.CalendarRepository
 import com.lateinlabs.chronoself.data.repository.EventOccurrence
 import com.lateinlabs.chronoself.ui.theme.EventColorOption
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private sealed interface ScheduleRow {
   data class MonthBanner(val year: Int, val month: Int, val label: String) : ScheduleRow
@@ -88,28 +93,31 @@ fun ScheduleView(
   val rangeStart = remember(selectedDate) { selectedDate.plusDays(-7) }
   val rangeEnd = remember(selectedDate) { selectedDate.plusDays(45) }
 
-  val rows =
-    remember(visibleEvents, rangeStart, rangeEnd) {
-      val occurrences = CalendarRepository.expandOccurrences(visibleEvents, rangeStart, rangeEnd)
-      val byDay = occurrences.groupBy { it.occurrenceDay }
-      val built = mutableListOf<ScheduleRow>()
-      var lastMonthKey: Pair<Int, Int>? = null
+  val rows by
+    produceState(initialValue = emptyList<ScheduleRow>(), visibleEvents, rangeStart, rangeEnd, today, selectedDate) {
+      value =
+        withContext(Dispatchers.Default) {
+          val occurrences = CalendarRepository.expandOccurrences(visibleEvents, rangeStart, rangeEnd)
+          val byDay = occurrences.groupBy { it.occurrenceDay }
+          val built = mutableListOf<ScheduleRow>()
+          var lastMonthKey: Pair<Int, Int>? = null
 
-      val totalDays = rangeStart.daysUntil(rangeEnd).coerceAtLeast(1)
-      for (offset in 0..totalDays) {
-        val day = rangeStart.plusDays(offset)
-        val dayEvents = byDay[day].orEmpty()
-        val monthPair = day.year to day.month
-        val showDay = dayEvents.isNotEmpty() || day == today || day == selectedDate || day.day == 1
-        if (showDay) {
-          if (lastMonthKey != monthPair) {
-            built.add(ScheduleRow.MonthBanner(day.year, day.month, day.monthYearLabel()))
-            lastMonthKey = monthPair
+          val totalDays = rangeStart.daysUntil(rangeEnd).coerceAtLeast(1)
+          for (offset in 0..totalDays) {
+            val day = rangeStart.plusDays(offset)
+            val dayEvents = byDay[day].orEmpty()
+            val monthPair = day.year to day.month
+            val showDay = dayEvents.isNotEmpty() || day == today || day == selectedDate || day.day == 1
+            if (showDay) {
+              if (lastMonthKey != monthPair) {
+                built.add(ScheduleRow.MonthBanner(day.year, day.month, day.monthYearLabel()))
+                lastMonthKey = monthPair
+              }
+              built.add(ScheduleRow.DayGroup(day, dayEvents))
+            }
           }
-          built.add(ScheduleRow.DayGroup(day, dayEvents))
+          built
         }
-      }
-      built
     }
 
   val listState = rememberLazyListState()
@@ -371,6 +379,16 @@ private fun ScheduleEventCard(
       verticalAlignment = Alignment.CenterVertically,
     ) {
       if (eventType == EventType.TASK) {
+        val checkScale by
+          animateFloatAsState(
+            targetValue = if (event.isCompleted) 1.08f else 0.96f,
+            animationSpec =
+              spring(
+                dampingRatio = Spring.DampingRatioMediumBouncy,
+                stiffness = Spring.StiffnessMedium,
+              ),
+            label = "task_check_scale",
+          )
         IconButton(
           onClick = onToggleTask,
           modifier = Modifier.testTag("task_toggle_${event.id}"),
@@ -381,7 +399,11 @@ private fun ScheduleEventCard(
               else Icons.Filled.RadioButtonUnchecked,
             contentDescription = "Toggle task completion",
             tint = palette.accent,
-            modifier = Modifier.size(22.dp),
+            modifier =
+              Modifier.size(22.dp).graphicsLayer {
+                scaleX = checkScale
+                scaleY = checkScale
+              },
           )
         }
       } else {

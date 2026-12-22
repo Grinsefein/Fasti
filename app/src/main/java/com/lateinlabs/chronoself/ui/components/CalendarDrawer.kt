@@ -1,5 +1,12 @@
 package com.lateinlabs.chronoself.ui.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -229,10 +236,19 @@ fun CalendarDrawerItems(
         badge =
           if (binCount > 0) {
             {
-              Text(
-                text = binCount.toString(),
-                style = MaterialTheme.typography.labelMedium,
-              )
+              AnimatedContent(
+                targetState = binCount,
+                transitionSpec = {
+                  (fadeIn(tween(150)) + scaleIn(initialScale = 0.7f)) togetherWith
+                    (fadeOut(tween(100)) + scaleOut(targetScale = 0.7f))
+                },
+                label = "bin_badge_pop",
+              ) { count ->
+                Text(
+                  text = count.toString(),
+                  style = MaterialTheme.typography.labelMedium,
+                )
+              }
             }
           } else null,
         colors =

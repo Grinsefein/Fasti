@@ -1,5 +1,10 @@
 package com.lateinlabs.chronoself.ui.views
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -38,6 +43,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -49,6 +55,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -74,12 +81,16 @@ import com.lateinlabs.chronoself.data.model.DayKey
 import com.lateinlabs.chronoself.data.model.EventType
 import com.lateinlabs.chronoself.data.model.TimeZoneOptions
 import com.lateinlabs.chronoself.data.repository.CalendarRepository
+import com.lateinlabs.chronoself.data.repository.EventOccurrence
 import com.lateinlabs.chronoself.ui.theme.CalNowRed
 import com.lateinlabs.chronoself.ui.theme.EventColorOption
 import java.util.Calendar
 import java.util.TimeZone
+import kotlin.math.absoluteValue
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 private const val INITIAL_PAGE = 500
 private val DEFAULT_HOUR_HEIGHT: Dp = 56.dp
@@ -132,6 +143,8 @@ fun TimeGridView(
     MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (isDark) 0.25f else 0.34f)
   val currentHourBorder = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
   val halfHourGuideColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f)
+  val halfHourDashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(8f, 8f)) }
+  val overrideDashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(10f, 7f)) }
 
   // Live current-time clock updated every 60s
   var nowMillis by remember { mutableStateOf(System.currentTimeMillis()) }
@@ -205,12 +218,23 @@ fun TimeGridView(
       remember(anchorDate, offsetPages, daysPerPage) {
         (0 until daysPerPage).map { anchorDate.plusDays(offsetPages * daysPerPage + it) }
       }
-    val occurrences =
-      remember(visibleEvents, pageDays) {
-        CalendarRepository.expandOccurrences(visibleEvents, pageDays.first(), pageDays.last())
+    val pageData by
+      produceState<Triple<Map<DayKey, List<EventOccurrence>>, Map<DayKey, List<EventOccurrence>>, Boolean>>(
+        initialValue = Triple(emptyMap(), emptyMap(), false),
+        visibleEvents,
+        pageDays,
+      ) {
+        value =
+          withContext(Dispatchers.Default) {
+            val occs = CalendarRepository.expandOccurrences(visibleEvents, pageDays.first(), pageDays.last())
+            val allDayMap = occs.filter { it.event.isAllDay }.groupBy { it.occurrenceDay }
+            val timedMap = occs.filter { !it.event.isAllDay }.groupBy { it.occurrenceDay }
+            Triple(allDayMap, timedMap, allDayMap.isNotEmpty())
+          }
       }
-    val allDayEvents = remember(occurrences) { occurrences.filter { it.event.isAllDay } }
-    val timedEvents = remember(occurrences) { occurrences.filter { !it.event.isAllDay } }
+    val allDayByDay = pageData.first
+    val timedByDay = pageData.second
+    val hasAllDayEvents = pageData.third
 
     val totalRailWidth =
       if (showSecondaryTimeZone) TIME_RAIL_WIDTH + SECONDARY_RAIL_WIDTH else TIME_RAIL_WIDTH
@@ -228,8 +252,37 @@ fun TimeGridView(
     val secondaryTz =
       remember(secondaryTimeZoneId) { TimeZoneOptions.resolveTimeZone(secondaryTimeZoneId) }
     val localTz = remember { TimeZone.getDefault() }
+    val secondaryHours =
+      remember(showSecondaryTimeZone, refMillis, secondaryTz, localTz) {
+        if (!showSecondaryTimeZone) IntArray(0)
+        else {
+          val localCal = Calendar.getInstance(localTz)
+          val secCal = Calendar.getInstance(secondaryTz)
+          val firstDay = pageDays.first()
+          IntArray(24) { h ->
+            localCal.set(firstDay.year, firstDay.month - 1, firstDay.day, h, 0, 0)
+            localCal.set(Calendar.MILLISECOND, 0)
+            secCal.timeInMillis = localCal.timeInMillis
+            secCal.get(Calendar.HOUR_OF_DAY)
+          }
+        }
+      }
 
-    Column(modifier = Modifier.fillMaxSize().background(gridCanvasColor)) {
+    Column(
+      modifier =
+        Modifier.fillMaxSize()
+          .graphicsLayer {
+            val pageOffset =
+              ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
+                .absoluteValue
+                .coerceIn(0f, 1f)
+            val s = 1f - (pageOffset * 0.03f)
+            scaleX = s
+            scaleY = s
+            alpha = 1f - (pageOffset * 0.2f)
+          }
+          .background(gridCanvasColor),
+    ) {
       // Expressive Day Header Strip
       Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -241,7 +294,7 @@ fun TimeGridView(
           Row(
             modifier =
               Modifier.fillMaxWidth()
-                .padding(top = 6.dp, bottom = if (allDayEvents.isEmpty()) 8.dp else 4.dp, end = 6.dp),
+                .padding(top = 6.dp, bottom = if (!hasAllDayEvents) 8.dp else 4.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
           ) {
             // Left header cell showing optional KW badge + dual TZ labels
@@ -294,17 +347,39 @@ fun TimeGridView(
               pageDays.forEach { day ->
                 val isToday = day == today
                 val isSelected = day == selectedDate
+                val headerBg by
+                  animateColorAsState(
+                    targetValue =
+                      when {
+                        isToday -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (isDark) 0.26f else 0.45f)
+                        isSelected -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f)
+                        else -> Color.Transparent
+                      },
+                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                    label = "grid_header_bg",
+                  )
+                val circleBg by
+                  animateColorAsState(
+                    targetValue =
+                      when {
+                        isToday -> MaterialTheme.colorScheme.primary
+                        isSelected -> MaterialTheme.colorScheme.primaryContainer
+                        else -> Color.Transparent
+                      },
+                    animationSpec = spring(stiffness = Spring.StiffnessMedium),
+                    label = "grid_header_circle",
+                  )
+                val circleScale by
+                  animateFloatAsState(
+                    targetValue = if (isToday || isSelected) 1f else 0.92f,
+                    animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                    label = "grid_header_scale",
+                  )
                 Column(
                   modifier =
                     Modifier.weight(1f)
                       .clip(RoundedCornerShape(14.dp))
-                      .background(
-                        when {
-                          isToday -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (isDark) 0.26f else 0.45f)
-                          isSelected -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f)
-                          else -> Color.Transparent
-                        }
-                      )
+                      .background(headerBg)
                       .clickable { onDateChanged(day) }
                       .padding(vertical = 5.dp),
                   horizontalAlignment = Alignment.CenterHorizontally,
@@ -325,14 +400,12 @@ fun TimeGridView(
                   Box(
                     modifier =
                       Modifier.size(if (daysPerPage == 7) 28.dp else 34.dp)
+                        .graphicsLayer {
+                          scaleX = circleScale
+                          scaleY = circleScale
+                        }
                         .clip(CircleShape)
-                        .background(
-                          when {
-                            isToday -> MaterialTheme.colorScheme.primary
-                            isSelected -> MaterialTheme.colorScheme.primaryContainer
-                            else -> Color.Transparent
-                          }
-                        ),
+                        .background(circleBg),
                     contentAlignment = Alignment.Center,
                   ) {
                     Text(
@@ -355,7 +428,7 @@ fun TimeGridView(
             }
           }
 
-          if (allDayEvents.isNotEmpty()) {
+          if (hasAllDayEvents) {
             Row(
               modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp, end = 6.dp),
               verticalAlignment = Alignment.Top,
@@ -375,7 +448,7 @@ fun TimeGridView(
                 horizontalArrangement = Arrangement.spacedBy(colGap),
               ) {
                 pageDays.forEach { day ->
-                  val dayAllDay = allDayEvents.filter { it.occurrenceDay == day }
+                  val dayAllDay = allDayByDay[day].orEmpty()
                   Column(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -433,18 +506,7 @@ fun TimeGridView(
             verticalArrangement = Arrangement.spacedBy(hourGap),
           ) {
             for (hour in 0 until 24) {
-              val secHour =
-                remember(hour, refMillis, secondaryTz, localTz) {
-                  val localCal =
-                    Calendar.getInstance(localTz).apply {
-                      timeInMillis = pageDays.first().epochMillisAt(hour, 0)
-                    }
-                  val secCal =
-                    Calendar.getInstance(secondaryTz).apply {
-                      timeInMillis = localCal.timeInMillis
-                    }
-                  secCal.get(Calendar.HOUR_OF_DAY)
-                }
+              val secHour = secondaryHours.getOrElse(hour) { hour }
               Box(
                 modifier = Modifier.height(hourHeight).fillMaxWidth().padding(end = 4.dp),
                 contentAlignment = Alignment.TopEnd,
@@ -504,9 +566,9 @@ fun TimeGridView(
           horizontalArrangement = Arrangement.spacedBy(colGap),
         ) {
           pageDays.forEach { day ->
-            val dayStartMs = day.startEpochMillis()
-            val dayEndMs = day.plusDays(1).startEpochMillis()
-            val dayTimed = timedEvents.filter { it.occurrenceDay == day }
+            val dayStartMs = remember(day) { day.startEpochMillis() }
+            val dayEndMs = remember(day) { day.plusDays(1).startEpochMillis() }
+            val dayTimed = timedByDay[day].orEmpty()
             val packed =
               remember(dayTimed, hourPitch) {
                 val inputs = dayTimed.map { occ ->
@@ -589,7 +651,7 @@ fun TimeGridView(
                                 start = Offset(10.dp.toPx(), midY),
                                 end = Offset(size.width - 10.dp.toPx(), midY),
                                 strokeWidth = 1f,
-                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f)),
+                                pathEffect = halfHourDashEffect,
                               )
                             }
                           } else Modifier
@@ -638,20 +700,38 @@ fun TimeGridView(
                   if (isDark) MaterialTheme.colorScheme.background
                   else MaterialTheme.colorScheme.surfaceContainerLowest
 
+                val isDragging = moveDeltaMin != 0 || resizeDeltaMin != 0
+                val dragScale by
+                  animateFloatAsState(
+                    targetValue = if (isDragging) 1.03f else 1f,
+                    animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                    label = "chip_drag_scale",
+                  )
+                val chipElevation by
+                  animateDpAsState(
+                    targetValue =
+                      when {
+                        isDragging -> 8.dp
+                        isOverrideConflict -> 2.dp
+                        isOverlapping -> 1.dp
+                        else -> 0.dp
+                      },
+                    animationSpec = spring(stiffness = Spring.StiffnessMedium),
+                    label = "chip_drag_elevation",
+                  )
+
                 Surface(
                   shape = chipShape,
                   color = if (isDeclined) Color.Transparent else palette.containerColor(isDark),
-                  shadowElevation =
-                    when {
-                      moveDeltaMin != 0 || resizeDeltaMin != 0 -> 4.dp
-                      isOverrideConflict -> 2.dp
-                      isOverlapping -> 1.dp
-                      else -> 0.dp
-                    },
+                  shadowElevation = chipElevation,
                   modifier =
                     Modifier.offset(x = xOffset, y = baseTopDp)
                       .width(blockWidth.coerceAtLeast(18.dp))
                       .height(baseHeightDp)
+                      .graphicsLayer {
+                        scaleX = dragScale
+                        scaleY = dragScale
+                      }
                       .then(
                         when {
                           isDeclined -> Modifier.border(1.2.dp, palette.accent, chipShape)
@@ -666,7 +746,7 @@ fun TimeGridView(
                                 style =
                                   Stroke(
                                     width = if (isSeriesOverride) 2.2f else 2.5f,
-                                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 7f)),
+                                    pathEffect = overrideDashEffect,
                                   ),
                               )
                             }
@@ -721,6 +801,16 @@ fun TimeGridView(
                           ),
                     ) {
                       if (ev.resolvedEventType() == EventType.TASK) {
+                        val checkScale by
+                          animateFloatAsState(
+                            targetValue = if (ev.isCompleted) 1.12f else 0.96f,
+                            animationSpec =
+                              spring(
+                                dampingRatio = Spring.DampingRatioMediumBouncy,
+                                stiffness = Spring.StiffnessMedium,
+                              ),
+                            label = "grid_task_bounce",
+                          )
                         Box(
                           contentAlignment = Alignment.Center,
                           modifier =
@@ -739,7 +829,12 @@ fun TimeGridView(
                               else Icons.Filled.RadioButtonUnchecked,
                             contentDescription = "Toggle task completion",
                             tint = palette.accent,
-                            modifier = Modifier.size(if (daysPerPage == 7) 13.dp else 16.dp),
+                            modifier =
+                              Modifier.size(if (daysPerPage == 7) 13.dp else 16.dp)
+                                .graphicsLayer {
+                                  scaleX = checkScale
+                                  scaleY = checkScale
+                                },
                           )
                         }
                       } else {

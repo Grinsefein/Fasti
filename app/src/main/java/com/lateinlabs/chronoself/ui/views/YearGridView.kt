@@ -1,5 +1,14 @@
 package com.lateinlabs.chronoself.ui.views
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -29,6 +38,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,9 +57,12 @@ import com.lateinlabs.chronoself.ui.theme.EventColorOption
 import java.text.DateFormatSymbols
 import java.util.Calendar
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private data class MonthDensitySnapshot(
   val month: Int,
+  val eventCount: Int,
   val countsByDay: Map<DayKey, Int>,
   val primaryColorByDay: Map<DayKey, Color>,
 )
@@ -76,27 +90,41 @@ fun YearGridView(
       }
     }
 
-  val yearDensity =
-    remember(year, events) {
-      val start = DayKey(year, 1, 1)
-      val end = DayKey(year, 12, 31)
-      val expanded = CalendarRepository.expandOccurrences(events, start, end)
-      val counts = HashMap<DayKey, Int>()
-      val colors = HashMap<DayKey, Color>()
-      for (occ in expanded) {
-        val d = occ.occurrenceDay
-        counts[d] = (counts[d] ?: 0) + 1
-        if (d !in colors) {
-          colors[d] = EventColorOption.fromKey(occ.event.colorKey).accent
+  val emptyYearDensity =
+    remember {
+      (1..12).map { m -> MonthDensitySnapshot(m, 0, emptyMap(), emptyMap()) }
+    }
+  val yearDensity by
+    produceState(initialValue = emptyYearDensity, year, events) {
+      value =
+        withContext(Dispatchers.Default) {
+          val start = DayKey(year, 1, 1)
+          val end = DayKey(year, 12, 31)
+          val expanded = CalendarRepository.expandOccurrences(events, start, end)
+          val countsByMonth = Array(13) { HashMap<DayKey, Int>() }
+          val colorsByMonth = Array(13) { HashMap<DayKey, Color>() }
+          val monthTotals = IntArray(13)
+          for (occ in expanded) {
+            val d = occ.occurrenceDay
+            if (d.year == year && d.month in 1..12) {
+              val mCounts = countsByMonth[d.month]
+              mCounts[d] = (mCounts[d] ?: 0) + 1
+              monthTotals[d.month]++
+              val mColors = colorsByMonth[d.month]
+              if (d !in mColors) {
+                mColors[d] = EventColorOption.fromKey(occ.event.colorKey).accent
+              }
+            }
+          }
+          (1..12).map { m ->
+            MonthDensitySnapshot(
+              month = m,
+              eventCount = monthTotals[m],
+              countsByDay = countsByMonth[m],
+              primaryColorByDay = colorsByMonth[m],
+            )
+          }
         }
-      }
-      (1..12).map { m ->
-        MonthDensitySnapshot(
-          month = m,
-          countsByDay = counts,
-          primaryColorByDay = colors,
-        )
-      }
     }
 
   Column(
@@ -127,12 +155,22 @@ fun YearGridView(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
       ) {
-        Text(
-          text = year.toString(),
-          style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-          color = MaterialTheme.colorScheme.onSurface,
-          modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp),
-        )
+        AnimatedContent(
+          targetState = year,
+          transitionSpec = {
+            val forward = targetState >= initialState
+            (fadeIn(tween(170)) + slideInHorizontally { if (forward) it / 3 else -it / 3 }) togetherWith
+              (fadeOut(tween(120)) + slideOutHorizontally { if (forward) -it / 3 else it / 3 })
+          },
+          label = "year_header_roll",
+        ) { y ->
+          Text(
+            text = y.toString(),
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp),
+          )
+        }
       }
       IconButton(
         onClick = { onSelectYear(year + 1) },
@@ -145,36 +183,54 @@ fun YearGridView(
       }
     }
 
-    LazyVerticalGrid(
-      columns = GridCells.Adaptive(minSize = 166.dp),
-      contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 96.dp),
-      horizontalArrangement = Arrangement.spacedBy(10.dp),
-      verticalArrangement = Arrangement.spacedBy(10.dp),
+    AnimatedContent(
+      targetState = year,
+      transitionSpec = {
+        val forward = targetState >= initialState
+        val enter =
+          fadeIn(tween(220)) +
+            slideInHorizontally(
+              animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
+              initialOffsetX = { if (forward) it / 5 else -it / 5 },
+            )
+        val exit =
+          fadeOut(tween(140)) +
+            slideOutHorizontally(
+              animationSpec = tween(180),
+              targetOffsetX = { if (forward) -it / 5 else it / 5 },
+            )
+        enter togetherWith exit
+      },
+      label = "year_grid_switch",
       modifier = Modifier.fillMaxSize(),
-    ) {
-      items(yearDensity, key = { it.month }) { snapshot ->
-        val monthFirst = DayKey(year, snapshot.month, 1)
-        val isCurrentMonth = year == today.year && snapshot.month == today.month
-        val monthCount =
-          snapshot.countsByDay.entries
-            .filter { it.key.year == year && it.key.month == snapshot.month }
-            .sumOf { it.value }
+    ) { targetYear ->
+      LazyVerticalGrid(
+        columns = GridCells.Adaptive(minSize = 166.dp),
+        contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 96.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.fillMaxSize(),
+      ) {
+        items(yearDensity, key = { it.month }) { snapshot ->
+          val monthFirst = remember(targetYear, snapshot.month) { DayKey(targetYear, snapshot.month, 1) }
+          val isCurrentMonth = targetYear == today.year && snapshot.month == today.month
 
-        MiniMonthCard(
-          title = monthNames.getOrElse(snapshot.month - 1) { "M${snapshot.month}" },
-          monthFirst = monthFirst,
-          today = today,
-          selectedDate = selectedDate,
-          isCurrentMonth = isCurrentMonth,
-          eventCount = monthCount,
-          countsByDay = snapshot.countsByDay,
-          primaryColorByDay = snapshot.primaryColorByDay,
-          weekdayLetters = weekdayLetters,
-          weekStartDay = weekStartDay,
-          showWeekNumbers = showWeekNumbers,
-          onOpenMonth = { onOpenMonth(monthFirst) },
-          onOpenDay = onOpenDay,
-        )
+          MiniMonthCard(
+            title = monthNames.getOrElse(snapshot.month - 1) { "M${snapshot.month}" },
+            monthFirst = monthFirst,
+            today = today,
+            selectedDate = selectedDate,
+            isCurrentMonth = isCurrentMonth,
+            eventCount = snapshot.eventCount,
+            countsByDay = snapshot.countsByDay,
+            primaryColorByDay = snapshot.primaryColorByDay,
+            weekdayLetters = weekdayLetters,
+            weekStartDay = weekStartDay,
+            showWeekNumbers = showWeekNumbers,
+            onOpenMonth = { onOpenMonth(monthFirst) },
+            onOpenDay = onOpenDay,
+          )
+        }
       }
     }
   }

@@ -1,5 +1,18 @@
 package com.lateinlabs.chronoself.ui.views
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -29,11 +42,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -56,6 +72,9 @@ import com.lateinlabs.chronoself.data.repository.CalendarRepository
 import com.lateinlabs.chronoself.data.repository.EventOccurrence
 import com.lateinlabs.chronoself.ui.theme.EventColorOption
 import java.util.Calendar
+import kotlin.math.absoluteValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private const val MONTH_ANCHOR_PAGE = 240
 private const val MAX_MONTH_LANES = 3
@@ -208,33 +227,56 @@ fun MonthGridView(
 
     Spacer(modifier = Modifier.height(4.dp))
 
+    val tileShape = remember { RoundedCornerShape(10.dp) }
+    val barShape = remember { RoundedCornerShape(5.dp) }
+
     HorizontalPager(
       state = pagerState,
       modifier = Modifier.weight(1f).fillMaxWidth(),
     ) { page ->
-      val monthFirst = anchorMonth.plusMonths(page - MONTH_ANCHOR_PAGE)
-      val gridStart = monthFirst.startOfWeek(weekStartDay)
-      val gridEnd = gridStart.plusDays(41)
-      val laneInputs =
-        remember(visibleEvents, gridStart, gridEnd) {
-          val occs = CalendarRepository.expandOccurrences(visibleEvents, gridStart, gridEnd)
-          buildContiguousMonthLanes(occs)
+      val monthFirst = remember(anchorMonth, page) { anchorMonth.plusMonths(page - MONTH_ANCHOR_PAGE) }
+      val gridStart = remember(monthFirst, weekStartDay) { monthFirst.startOfWeek(weekStartDay) }
+      val gridEnd = remember(gridStart) { gridStart.plusDays(41) }
+      val packedWeeks by
+        produceState<List<CalendarLayoutEngine.MonthLaneResult<EventEntity>>?>(
+          initialValue = null,
+          visibleEvents,
+          gridStart,
+          gridEnd,
+        ) {
+          value =
+            withContext(Dispatchers.Default) {
+              val occs = CalendarRepository.expandOccurrences(visibleEvents, gridStart, gridEnd)
+              val lanes = buildContiguousMonthLanes(occs)
+              (0 until 6).map { w ->
+                CalendarLayoutEngine.packMonthWeekLanes(
+                  weekStart = gridStart.plusDays(w * 7).toIsoDate(),
+                  events = lanes,
+                  maxLanes = MAX_MONTH_LANES,
+                )
+              }
+            }
         }
 
       Column(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 2.dp),
+        modifier =
+          Modifier.fillMaxSize()
+            .graphicsLayer {
+              val pageOffset =
+                ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
+                  .absoluteValue
+                  .coerceIn(0f, 1f)
+              val scale = 1f - (pageOffset * 0.035f)
+              scaleX = scale
+              scaleY = scale
+              alpha = 1f - (pageOffset * 0.22f)
+            }
+            .padding(horizontal = 4.dp, vertical = 2.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp),
       ) {
         for (week in 0 until 6) {
-          val weekStartDayKey = gridStart.plusDays(week * 7)
-          val packedWeek =
-            remember(weekStartDayKey, laneInputs) {
-              CalendarLayoutEngine.packMonthWeekLanes(
-                weekStart = weekStartDayKey.toIsoDate(),
-                events = laneInputs,
-                maxLanes = MAX_MONTH_LANES,
-              )
-            }
+          val weekStartDayKey = remember(gridStart, week) { gridStart.plusDays(week * 7) }
+          val packedWeek = packedWeeks?.getOrNull(week)
 
           val kwNumber =
             remember(weekStartDayKey, weekStartDay) {
@@ -271,11 +313,32 @@ fun MonthGridView(
                 }
               }
               for (col in 0 until 7) {
-                val day = weekStartDayKey.plusDays(col)
+                val day = remember(weekStartDayKey, col) { weekStartDayKey.plusDays(col) }
                 val inMonth = day.month == monthFirst.month
                 val isToday = day == today
                 val isSelected = day == selectedDate
-                val tileShape = RoundedCornerShape(10.dp)
+
+                val dayCircleBg by
+                  animateColorAsState(
+                    targetValue =
+                      when {
+                        isToday -> MaterialTheme.colorScheme.primary
+                        isSelected -> MaterialTheme.colorScheme.primaryContainer
+                        else -> Color.Transparent
+                      },
+                    animationSpec = spring(stiffness = Spring.StiffnessMedium),
+                    label = "month_day_circle",
+                  )
+                val dayCircleScale by
+                  animateFloatAsState(
+                    targetValue = if (isSelected || isToday) 1f else 0.94f,
+                    animationSpec =
+                      spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMedium,
+                      ),
+                    label = "month_day_scale",
+                  )
 
                 Box(
                   modifier =
@@ -303,14 +366,12 @@ fun MonthGridView(
                   Box(
                     modifier =
                       Modifier.size(22.dp)
+                        .graphicsLayer {
+                          scaleX = dayCircleScale
+                          scaleY = dayCircleScale
+                        }
                         .clip(CircleShape)
-                        .background(
-                          when {
-                            isToday -> MaterialTheme.colorScheme.primary
-                            isSelected -> MaterialTheme.colorScheme.primaryContainer
-                            else -> Color.Transparent
-                          }
-                        ),
+                        .background(dayCircleBg),
                     contentAlignment = Alignment.Center,
                   ) {
                     Text(
@@ -334,14 +395,13 @@ fun MonthGridView(
             }
 
             // Lane-packed tonal event bars with rounded left accent pills
-            packedWeek.segments.forEach { seg ->
+            packedWeek?.segments?.forEach { seg ->
               val ev = seg.payload
               val palette = EventColorOption.fromKey(ev.colorKey)
               val isDeclined = ev.rsvpStatus.equals("declined", ignoreCase = true)
               val barX = kwRailWidth + colWidth * seg.startCol + 3.dp
               val barW = (colWidth * seg.span) - 6.dp
               val barY = 29.dp + (seg.lane * 17).dp
-              val barShape = RoundedCornerShape(5.dp)
 
               Row(
                 modifier =
@@ -380,7 +440,7 @@ fun MonthGridView(
             }
 
             // Overflow "+n" indicators styled as soft rounded pills
-            packedWeek.overflowByDay.forEach { (colIdx, count) ->
+            packedWeek?.overflowByDay?.forEach { (colIdx, count) ->
               Surface(
                 shape = RoundedCornerShape(6.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -409,9 +469,12 @@ fun MonthGridView(
     }
 
     // Selected Day Quick Agenda Sheet (Expressive rounded top panel with nav bar insets)
-    val dayOccurrences =
-      remember(visibleEvents, selectedDate) {
-        CalendarRepository.expandOccurrences(visibleEvents, selectedDate, selectedDate)
+    val dayOccurrences by
+      produceState<List<EventOccurrence>>(initialValue = emptyList(), visibleEvents, selectedDate) {
+        value =
+          withContext(Dispatchers.Default) {
+            CalendarRepository.expandOccurrences(visibleEvents, selectedDate, selectedDate)
+          }
       }
     Surface(
       shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
@@ -440,96 +503,134 @@ fun MonthGridView(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-          Text(
-            text = selectedDate.shortMonthDay(),
-            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-            color = MaterialTheme.colorScheme.onSurface,
-          )
-          if (dayOccurrences.isNotEmpty()) {
-            Surface(
-              shape = CircleShape,
-              color = MaterialTheme.colorScheme.primaryContainer,
-            ) {
-              Text(
-                text = "${dayOccurrences.size}",
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-              )
+          AnimatedContent(
+            targetState = selectedDate,
+            transitionSpec = {
+              val forward = targetState >= initialState
+              (fadeIn(tween(150)) + slideInVertically { if (forward) it / 2 else -it / 2 }) togetherWith
+                (fadeOut(tween(110)) + slideOutVertically { if (forward) -it / 2 else it / 2 })
+            },
+            label = "agenda_date_title",
+          ) { d ->
+            Text(
+              text = d.shortMonthDay(),
+              style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+              color = MaterialTheme.colorScheme.onSurface,
+            )
+          }
+          AnimatedContent(
+            targetState = dayOccurrences.size,
+            transitionSpec = {
+              (fadeIn(tween(150)) + scaleIn(initialScale = 0.7f)) togetherWith
+                (fadeOut(tween(100)) + scaleOut(targetScale = 0.7f))
+            },
+            label = "agenda_count_badge",
+          ) { cnt ->
+            if (cnt > 0) {
+              Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer,
+              ) {
+                Text(
+                  text = "$cnt",
+                  style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                  color = MaterialTheme.colorScheme.onPrimaryContainer,
+                  modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                )
+              }
             }
           }
         }
         Spacer(modifier = Modifier.height(8.dp))
-        if (dayOccurrences.isEmpty()) {
-          Text(
-            text = "No events on this day",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-        } else {
-          LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(dayOccurrences, key = { "${it.event.id}_${it.startEpochMillis}" }) { occ ->
-              val palette = EventColorOption.fromKey(occ.event.colorKey)
-              Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = palette.containerColor(isDark),
-                modifier =
-                  Modifier.width(184.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .clickable { onEventClick(occ.event) },
-              ) {
-                Row(
-                  modifier = Modifier.height(60.dp).padding(horizontal = 6.dp, vertical = 6.dp),
-                  verticalAlignment = Alignment.CenterVertically,
+        AnimatedContent(
+          targetState = selectedDate to dayOccurrences,
+          transitionSpec = {
+            (fadeIn(tween(180)) + slideInVertically { it / 5 }) togetherWith
+              (fadeOut(tween(120)) + slideOutVertically { -it / 6 })
+          },
+          label = "agenda_cards_swap",
+        ) { (_, occList) ->
+          if (occList.isEmpty()) {
+            Text(
+              text = "No events on this day",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          } else {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              items(occList, key = { "${it.event.id}_${it.startEpochMillis}" }) { occ ->
+                val palette = EventColorOption.fromKey(occ.event.colorKey)
+                val checkScale by
+                  animateFloatAsState(
+                    targetValue = if (occ.event.isCompleted) 1.08f else 0.96f,
+                    animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                    label = "month_task_bounce",
+                  )
+                Surface(
+                  shape = RoundedCornerShape(14.dp),
+                  color = palette.containerColor(isDark),
+                  modifier =
+                    Modifier.width(184.dp)
+                      .clip(RoundedCornerShape(14.dp))
+                      .clickable { onEventClick(occ.event) },
                 ) {
-                  if (occ.event.resolvedEventType() == EventType.TASK) {
-                    IconButton(
-                      onClick = { onToggleTask(occ.event) },
-                      modifier = Modifier.testTag("month_task_toggle_${occ.event.id}"),
-                    ) {
-                      Icon(
-                        imageVector =
-                          if (occ.event.isCompleted) Icons.Filled.CheckCircle
-                          else Icons.Filled.RadioButtonUnchecked,
-                        contentDescription = "Toggle task completion",
-                        tint = palette.accent,
-                        modifier = Modifier.size(20.dp),
+                  Row(
+                    modifier = Modifier.height(60.dp).padding(horizontal = 6.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                  ) {
+                    if (occ.event.resolvedEventType() == EventType.TASK) {
+                      IconButton(
+                        onClick = { onToggleTask(occ.event) },
+                        modifier = Modifier.testTag("month_task_toggle_${occ.event.id}"),
+                      ) {
+                        Icon(
+                          imageVector =
+                            if (occ.event.isCompleted) Icons.Filled.CheckCircle
+                            else Icons.Filled.RadioButtonUnchecked,
+                          contentDescription = "Toggle task completion",
+                          tint = palette.accent,
+                          modifier =
+                            Modifier.size(20.dp).graphicsLayer {
+                              scaleX = checkScale
+                              scaleY = checkScale
+                            },
+                        )
+                      }
+                    } else {
+                      Box(
+                        modifier =
+                          Modifier.width(4.dp)
+                            .fillMaxHeight()
+                            .clip(CircleShape)
+                            .background(palette.accent)
+                      )
+                      Spacer(modifier = Modifier.width(8.dp))
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                      Text(
+                        text = occ.event.title,
+                        style =
+                          MaterialTheme.typography.labelLarge.copy(
+                            textDecoration =
+                              if (occ.event.isCompleted) TextDecoration.LineThrough else null
+                          ),
+                        color = palette.onContainerColor(isDark),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                      )
+                      Text(
+                        text =
+                          DateFormatters.formatTimeRange(
+                            occ.startEpochMillis,
+                            occ.endEpochMillis,
+                            occ.event.isAllDay,
+                          ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.onContainerColor(isDark).copy(alpha = 0.82f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                       )
                     }
-                  } else {
-                    Box(
-                      modifier =
-                        Modifier.width(4.dp)
-                          .fillMaxHeight()
-                          .clip(CircleShape)
-                          .background(palette.accent)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                  }
-                  Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                      text = occ.event.title,
-                      style =
-                        MaterialTheme.typography.labelLarge.copy(
-                          textDecoration =
-                            if (occ.event.isCompleted) TextDecoration.LineThrough else null
-                        ),
-                      color = palette.onContainerColor(isDark),
-                      maxLines = 1,
-                      overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                      text =
-                        DateFormatters.formatTimeRange(
-                          occ.startEpochMillis,
-                          occ.endEpochMillis,
-                          occ.event.isAllDay,
-                        ),
-                      style = MaterialTheme.typography.bodySmall,
-                      color = palette.onContainerColor(isDark).copy(alpha = 0.82f),
-                      maxLines = 1,
-                      overflow = TextOverflow.Ellipsis,
-                    )
                   }
                 }
               }

@@ -13,7 +13,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -24,7 +24,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
@@ -327,9 +329,29 @@ fun ChronoSelfApp(viewModel: CalendarViewModel = viewModel()) {
           )
         },
       ) {
+        val emphasizedEasing = remember { CubicBezierEasing(0.2f, 0f, 0f, 1f) }
         AnimatedContent(
           targetState = state.currentScreen,
-          transitionSpec = { fadeIn() togetherWith fadeOut() },
+          transitionSpec = {
+            val enteringCalendar = targetState == AppScreen.CALENDAR
+            val enter =
+              fadeIn(tween(240, easing = emphasizedEasing)) +
+                slideInHorizontally(
+                  animationSpec = tween(280, easing = emphasizedEasing),
+                  initialOffsetX = { if (enteringCalendar) -it / 6 else it / 5 },
+                ) +
+                scaleIn(
+                  initialScale = 0.97f,
+                  animationSpec = tween(280, easing = emphasizedEasing),
+                )
+            val exit =
+              fadeOut(tween(170, easing = emphasizedEasing)) +
+                slideOutHorizontally(
+                  animationSpec = tween(240, easing = emphasizedEasing),
+                  targetOffsetX = { if (enteringCalendar) it / 5 else -it / 6 },
+                )
+            enter togetherWith exit
+          },
           label = "top_level_screen",
         ) { screen ->
           when (screen) {
@@ -489,11 +511,18 @@ fun ChronoSelfApp(viewModel: CalendarViewModel = viewModel()) {
       )
     }
 
+    val overlayEasing = remember { CubicBezierEasing(0.2f, 0f, 0f, 1f) }
     // Full-screen Search & Filter Overlay
     AnimatedVisibility(
       visible = state.searchState.isOpen,
-      enter = fadeIn() + slideInVertically { it / 10 },
-      exit = fadeOut() + slideOutVertically { it / 10 },
+      enter =
+        fadeIn(tween(200, easing = overlayEasing)) +
+          slideInVertically(tween(260, easing = overlayEasing)) { it / 14 } +
+          scaleIn(initialScale = 0.96f, animationSpec = tween(260, easing = overlayEasing)),
+      exit =
+        fadeOut(tween(150, easing = overlayEasing)) +
+          slideOutVertically(tween(200, easing = overlayEasing)) { it / 14 } +
+          scaleOut(targetScale = 0.97f, animationSpec = tween(200, easing = overlayEasing)),
     ) {
       SearchOverlay(
         searchState = state.searchState,
@@ -515,8 +544,13 @@ fun ChronoSelfApp(viewModel: CalendarViewModel = viewModel()) {
     val draft = state.composerDraft
     AnimatedVisibility(
       visible = draft != null,
-      enter = fadeIn() + slideInVertically { it / 4 },
-      exit = fadeOut() + slideOutVertically { it / 4 },
+      enter =
+        fadeIn(tween(220, easing = overlayEasing)) +
+          slideInVertically(tween(300, easing = overlayEasing)) { it / 5 } +
+          scaleIn(initialScale = 0.96f, animationSpec = tween(300, easing = overlayEasing)),
+      exit =
+        fadeOut(tween(160, easing = overlayEasing)) +
+          slideOutVertically(tween(240, easing = overlayEasing)) { it / 5 },
     ) {
       if (draft != null) {
         EventComposerScreen(
@@ -802,16 +836,16 @@ private fun CalendarWorkspaceScaffold(
             val enter =
               fadeIn(animationSpec = tween(220, easing = FastOutSlowInEasing)) +
                 scaleIn(
-                  initialScale = if (zoomingOut) 0.94f else 1.04f,
-                  animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow),
+                  initialScale = if (zoomingOut) 0.95f else 1.035f,
+                  animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
                 )
             val exit =
-              fadeOut(animationSpec = tween(150, easing = FastOutSlowInEasing)) +
+              fadeOut(animationSpec = tween(130, easing = FastOutSlowInEasing)) +
                 scaleOut(
-                  targetScale = if (zoomingOut) 1.04f else 0.94f,
-                  animationSpec = tween(180, easing = FastOutSlowInEasing),
+                  targetScale = if (zoomingOut) 1.03f else 0.95f,
+                  animationSpec = tween(160, easing = FastOutSlowInEasing),
                 )
-            (enter togetherWith exit).using(SizeTransform(clip = true))
+            enter togetherWith exit
           },
           label = "calendar_view_switch",
           modifier = Modifier.weight(1f),

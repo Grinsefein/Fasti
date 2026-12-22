@@ -4,6 +4,15 @@ import com.squareup.moshi.JsonClass
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
+import java.util.TimeZone
+import java.util.concurrent.ConcurrentHashMap
+
+private val localCalThreadLocal = ThreadLocal.withInitial { Calendar.getInstance() }
+private val shortDayFmt = ThreadLocal.withInitial { SimpleDateFormat("EEE", Locale.getDefault()) }
+private val fullDayFmt = ThreadLocal.withInitial { SimpleDateFormat("EEEE", Locale.getDefault()) }
+private val monthYearFmt = ThreadLocal.withInitial { SimpleDateFormat("MMMM yyyy", Locale.getDefault()) }
+private val monthNameFmt = ThreadLocal.withInitial { SimpleDateFormat("MMMM", Locale.getDefault()) }
+private val shortMonthDayFmt = ThreadLocal.withInitial { SimpleDateFormat("EEE, MMM d", Locale.getDefault()) }
 
 /**
  * Lightweight, API-24-safe calendar day key (1-indexed month 1..12 and day 1..31).
@@ -14,6 +23,24 @@ data class DayKey(val year: Int, val month: Int, val day: Int) : Comparable<DayK
     if (year != other.year) return year.compareTo(other.year)
     if (month != other.month) return month.compareTo(other.month)
     return day.compareTo(other.day)
+  }
+
+  private inline fun <T> withScratchCalendar(
+    hour: Int = 0,
+    minute: Int = 0,
+    block: (Calendar) -> T,
+  ): T {
+    val cal = localCalThreadLocal.get()!!
+    cal.firstDayOfWeek = Calendar.SUNDAY
+    cal.minimalDaysInFirstWeek = 1
+    cal.set(Calendar.YEAR, year)
+    cal.set(Calendar.MONTH, month - 1)
+    cal.set(Calendar.DAY_OF_MONTH, day)
+    cal.set(Calendar.HOUR_OF_DAY, hour)
+    cal.set(Calendar.MINUTE, minute)
+    cal.set(Calendar.SECOND, 0)
+    cal.set(Calendar.MILLISECOND, 0)
+    return block(cal)
   }
 
   fun toCalendar(hour: Int = 0, minute: Int = 0): Calendar =
@@ -27,56 +54,58 @@ data class DayKey(val year: Int, val month: Int, val day: Int) : Comparable<DayK
       set(Calendar.MILLISECOND, 0)
     }
 
-  fun startEpochMillis(): Long = toCalendar(0, 0).timeInMillis
+  fun startEpochMillis(): Long = withScratchCalendar(0, 0) { it.timeInMillis }
 
-  fun epochMillisAt(hour: Int, minute: Int): Long = toCalendar(hour, minute).timeInMillis
+  fun epochMillisAt(hour: Int, minute: Int): Long = withScratchCalendar(hour, minute) { it.timeInMillis }
 
   fun plusDays(days: Int): DayKey {
-    val cal = toCalendar()
-    cal.add(Calendar.DAY_OF_YEAR, days)
-    return fromCalendar(cal)
+    if (days == 0) return this
+    return withScratchCalendar { cal ->
+      cal.add(Calendar.DAY_OF_YEAR, days)
+      fromCalendar(cal)
+    }
   }
 
   fun plusMonths(months: Int): DayKey {
-    val cal = toCalendar()
-    cal.add(Calendar.MONTH, months)
-    return fromCalendar(cal)
+    if (months == 0) return this
+    return withScratchCalendar { cal ->
+      cal.add(Calendar.MONTH, months)
+      fromCalendar(cal)
+    }
   }
 
   fun plusYears(years: Int): DayKey {
-    val cal = toCalendar()
-    cal.add(Calendar.YEAR, years)
-    return fromCalendar(cal)
-  }
-
-  fun dayOfWeek(): Int = toCalendar().get(Calendar.DAY_OF_WEEK)
-
-  fun shortDayName(): String =
-    SimpleDateFormat("EEE", Locale.getDefault()).format(toCalendar().time)
-
-  fun fullDayName(): String =
-    SimpleDateFormat("EEEE", Locale.getDefault()).format(toCalendar().time)
-
-  fun monthYearLabel(): String =
-    SimpleDateFormat("MMMM yyyy", Locale.getDefault()).format(toCalendar().time)
-
-  fun monthName(): String =
-    SimpleDateFormat("MMMM", Locale.getDefault()).format(toCalendar().time)
-
-  fun shortMonthDay(): String =
-    SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(toCalendar().time)
-
-  fun daysInMonth(): Int = toCalendar().getActualMaximum(Calendar.DAY_OF_MONTH)
-
-  fun startOfWeek(firstDayOfWeek: Int = Calendar.SUNDAY): DayKey {
-    val cal = toCalendar()
-    while (cal.get(Calendar.DAY_OF_WEEK) != firstDayOfWeek) {
-      cal.add(Calendar.DAY_OF_YEAR, -1)
+    if (years == 0) return this
+    return withScratchCalendar { cal ->
+      cal.add(Calendar.YEAR, years)
+      fromCalendar(cal)
     }
-    return fromCalendar(cal)
   }
+
+  fun dayOfWeek(): Int = withScratchCalendar { it.get(Calendar.DAY_OF_WEEK) }
+
+  fun shortDayName(): String = withScratchCalendar { shortDayFmt.get()!!.format(it.time) }
+
+  fun fullDayName(): String = withScratchCalendar { fullDayFmt.get()!!.format(it.time) }
+
+  fun monthYearLabel(): String = withScratchCalendar { monthYearFmt.get()!!.format(it.time) }
+
+  fun monthName(): String = withScratchCalendar { monthNameFmt.get()!!.format(it.time) }
+
+  fun shortMonthDay(): String = withScratchCalendar { shortMonthDayFmt.get()!!.format(it.time) }
+
+  fun daysInMonth(): Int = withScratchCalendar { it.getActualMaximum(Calendar.DAY_OF_MONTH) }
+
+  fun startOfWeek(firstDayOfWeek: Int = Calendar.SUNDAY): DayKey =
+    withScratchCalendar { cal ->
+      val currentDow = cal.get(Calendar.DAY_OF_WEEK)
+      val delta = (currentDow - firstDayOfWeek + 7) % 7
+      if (delta != 0) cal.add(Calendar.DAY_OF_YEAR, -delta)
+      fromCalendar(cal)
+    }
 
   fun daysUntil(other: DayKey): Int {
+    if (this == other) return 0
     val diff = other.startEpochMillis() - startEpochMillis()
     return Math.round(diff / 86_400_000.0).toInt()
   }
@@ -85,12 +114,12 @@ data class DayKey(val year: Int, val month: Int, val day: Int) : Comparable<DayK
    * Week-of-year number aligned to [firstDayOfWeek].
    * Uses ISO-8601 rules (minimal 4 days in first week) when week starts on Monday.
    */
-  fun weekOfYear(firstDayOfWeek: Int = Calendar.MONDAY): Int {
-    val cal = toCalendar()
-    cal.firstDayOfWeek = firstDayOfWeek
-    cal.minimalDaysInFirstWeek = if (firstDayOfWeek == Calendar.MONDAY) 4 else 1
-    return cal.get(Calendar.WEEK_OF_YEAR)
-  }
+  fun weekOfYear(firstDayOfWeek: Int = Calendar.MONDAY): Int =
+    withScratchCalendar { cal ->
+      cal.firstDayOfWeek = firstDayOfWeek
+      cal.minimalDaysInFirstWeek = if (firstDayOfWeek == Calendar.MONDAY) 4 else 1
+      cal.get(Calendar.WEEK_OF_YEAR)
+    }
 
   fun toIsoDate(): String = String.format(Locale.US, "%04d-%02d-%02d", year, month, day)
 
@@ -157,9 +186,12 @@ object TimeZoneOptions {
       "Pacific/Auckland",
     )
 
-  fun resolveTimeZone(timeZoneId: String): java.util.TimeZone =
-    if (timeZoneId.isBlank()) java.util.TimeZone.getDefault()
-    else java.util.TimeZone.getTimeZone(timeZoneId)
+  private val zoneCache = ConcurrentHashMap<String, TimeZone>()
+
+  fun resolveTimeZone(timeZoneId: String): TimeZone {
+    if (timeZoneId.isBlank()) return TimeZone.getDefault()
+    return zoneCache.getOrPut(timeZoneId) { TimeZone.getTimeZone(timeZoneId) }
+  }
 
   fun displayLabel(timeZoneId: String): String {
     if (timeZoneId.isBlank()) {

@@ -1,13 +1,23 @@
 package com.lateinlabs.chronoself.ui.components
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -45,13 +55,14 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -65,9 +76,12 @@ import com.lateinlabs.chronoself.data.model.DayKey
 import com.lateinlabs.chronoself.data.model.ServerConfig
 import com.lateinlabs.chronoself.data.model.SyncStatus
 import com.lateinlabs.chronoself.data.repository.CalendarRepository
+import com.lateinlabs.chronoself.data.repository.EventOccurrence
 import com.lateinlabs.chronoself.ui.theme.CalNowRed
 import com.lateinlabs.chronoself.ui.theme.EventColorOption
 import java.util.Calendar
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun CalendarTopBar(
@@ -126,22 +140,45 @@ fun CalendarTopBar(
           verticalAlignment = Alignment.CenterVertically,
         ) {
           val today = remember { DayKey.today() }
-          val headerText =
-            if (selectedDate.year == today.year) selectedDate.monthName()
-            else "${selectedDate.monthName()} ${selectedDate.year}"
-          Text(
-            text = headerText,
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
+          val monthKey = selectedDate.year * 12 + selectedDate.month
+          AnimatedContent(
+            targetState = monthKey,
+            transitionSpec = {
+              val forward = targetState >= initialState
+              val enter =
+                fadeIn(tween(180)) +
+                  slideInVertically(
+                    animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow),
+                    initialOffsetY = { if (forward) it / 2 else -it / 2 },
+                  )
+              val exit =
+                fadeOut(tween(130)) +
+                  slideOutVertically(
+                    animationSpec = tween(160),
+                    targetOffsetY = { if (forward) -it / 2 else it / 2 },
+                  )
+              enter togetherWith exit
+            },
+            label = "topbar_month_roll",
+          ) { mk ->
+            val y = (mk - 1) / 12
+            val m = ((mk - 1) % 12) + 1
+            val dk = remember(y, m) { DayKey(y, m, 1) }
+            val label = if (y == today.year) dk.monthName() else "${dk.monthName()} $y"
+            Text(
+              text = label,
+              style = MaterialTheme.typography.titleLarge,
+              color = MaterialTheme.colorScheme.onSurface,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
           Spacer(modifier = Modifier.width(2.dp))
           Icon(
             imageVector = Icons.Filled.ArrowDropDown,
             contentDescription = stringResource(R.string.cd_toggle_month_picker),
             tint = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.size(22.dp).rotate(chevronRotation),
+            modifier = Modifier.size(22.dp).graphicsLayer { rotationZ = chevronRotation },
           )
         }
 
@@ -221,19 +258,35 @@ fun CalendarTopBar(
             )
           }
 
-          val dotColor =
-            when {
-              serverConfig.isConnected && !serverConfig.autoSyncEnabled -> CalNowRed
-              syncStatus is SyncStatus.Synced -> Color(0xFF1E8E3E)
-              syncStatus is SyncStatus.Syncing -> MaterialTheme.colorScheme.primary
-              syncStatus is SyncStatus.PendingChanges -> Color(0xFFF9AB00)
-              syncStatus is SyncStatus.Error -> CalNowRed
-              else -> MaterialTheme.colorScheme.outline
-            }
+          val dotColor by
+            animateColorAsState(
+              targetValue =
+                when {
+                  serverConfig.isConnected && !serverConfig.autoSyncEnabled -> CalNowRed
+                  syncStatus is SyncStatus.Synced -> Color(0xFF1E8E3E)
+                  syncStatus is SyncStatus.Syncing -> MaterialTheme.colorScheme.primary
+                  syncStatus is SyncStatus.PendingChanges -> Color(0xFFF9AB00)
+                  syncStatus is SyncStatus.Error -> CalNowRed
+                  else -> MaterialTheme.colorScheme.outline
+                },
+              animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+              label = "sync_dot_color",
+            )
+          val syncPulseAlpha =
+            if (syncStatus is SyncStatus.Syncing) {
+              val inf = rememberInfiniteTransition(label = "sync_pulse")
+              inf.animateFloat(
+                initialValue = 0.45f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(tween(650), RepeatMode.Reverse),
+                label = "sync_pulse_alpha",
+              ).value
+            } else 1f
           Box(
             modifier =
               Modifier.align(Alignment.BottomEnd)
                 .size(11.dp)
+                .graphicsLayer { alpha = syncPulseAlpha }
                 .clip(CircleShape)
                 .background(MaterialTheme.colorScheme.surface)
                 .padding(1.5.dp)
@@ -284,11 +337,19 @@ fun InlineMonthPicker(
   val today = remember { DayKey.today() }
   val gridStart = remember(displayMonth, weekStartDay) { displayMonth.startOfWeek(weekStartDay) }
   val gridEnd = remember(gridStart) { gridStart.plusDays(41) }
-  val occurrencesByDay =
-    remember(visibleEvents, gridStart) {
-      CalendarRepository.expandOccurrences(visibleEvents, gridStart, gridEnd).groupBy {
-        it.occurrenceDay
-      }
+  val occurrencesByDay by
+    produceState<Map<DayKey, List<EventOccurrence>>>(
+      initialValue = emptyMap(),
+      visibleEvents,
+      gridStart,
+      gridEnd,
+    ) {
+      value =
+        withContext(Dispatchers.Default) {
+          CalendarRepository.expandOccurrences(visibleEvents, gridStart, gridEnd).groupBy {
+            it.occurrenceDay
+          }
+        }
     }
 
   Column(
@@ -346,11 +407,21 @@ fun InlineMonthPicker(
             contentDescription = "Previous month",
           )
         }
-        Text(
-          text = displayMonth.monthYearLabel(),
-          style = MaterialTheme.typography.labelLarge,
-          color = MaterialTheme.colorScheme.onSurface,
-        )
+        AnimatedContent(
+          targetState = displayMonth,
+          transitionSpec = {
+            val forward = targetState >= initialState
+            (fadeIn(tween(150)) + slideInVertically { if (forward) it / 2 else -it / 2 }) togetherWith
+              (fadeOut(tween(110)) + slideOutVertically { if (forward) -it / 2 else it / 2 })
+          },
+          label = "inline_month_title",
+        ) { dm ->
+          Text(
+            text = dm.monthYearLabel(),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+          )
+        }
         IconButton(onClick = { displayMonth = displayMonth.plusMonths(1) }) {
           Icon(
             imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,

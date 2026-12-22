@@ -228,21 +228,119 @@ object RecurrenceExpander {
     return out
   }
 
+  private class EventIndex(
+    val sourceRef: List<EventEntity>,
+    val sourceSize: Int,
+    val sortedNonRecurring: List<EventEntity>,
+    val maxEndPrefix: LongArray,
+    val recurring: List<EventEntity>,
+    val overridesByMaster: Map<String, List<EventEntity>>,
+  )
+
+  @Volatile private var cachedIndex: EventIndex? = null
+
+  private fun getOrBuildIndex(events: List<EventEntity>): EventIndex {
+    val cur = cachedIndex
+    if (cur != null && cur.sourceRef === events && cur.sourceSize == events.size) {
+      return cur
+    }
+    val nonRec = ArrayList<EventEntity>(events.size)
+    val rec = ArrayList<EventEntity>()
+    var overrides: MutableMap<String, MutableList<EventEntity>>? = null
+
+    for (ev in events) {
+      val mId = ev.masterId
+      if (mId != null) {
+        val map = overrides ?: HashMap<String, MutableList<EventEntity>>().also { overrides = it }
+        map.getOrPut(mId) { ArrayList() }.add(ev)
+        continue
+      }
+      if (ev.rrule.isBlank() && (ev.recurrenceRule.isBlank() || ev.recurrenceRule.equals("NONE", ignoreCase = true))) {
+        nonRec.add(ev)
+      } else {
+        rec.add(ev)
+      }
+    }
+    nonRec.sortBy { it.startEpochMillis }
+    val maxEnd = LongArray(nonRec.size)
+    var runningMax = Long.MIN_VALUE
+    for (i in nonRec.indices) {
+      val e = nonRec[i].endEpochMillis
+      if (e > runningMax) runningMax = e
+      maxEnd[i] = runningMax
+    }
+    val built = EventIndex(
+      sourceRef = events,
+      sourceSize = events.size,
+      sortedNonRecurring = nonRec,
+      maxEndPrefix = maxEnd,
+      recurring = rec,
+      overridesByMaster = overrides ?: emptyMap(),
+    )
+    cachedIndex = built
+    return built
+  }
+
   fun expandOccurrences(
     events: List<EventEntity>,
     rangeStart: DayKey,
     rangeEnd: DayKey,
   ): List<EventOccurrence> {
+    if (events.isEmpty()) return emptyList()
     val result = mutableListOf<EventOccurrence>()
     val rangeStartMillis = rangeStart.startEpochMillis()
     val rangeEndMillis = rangeEnd.plusDays(1).startEpochMillis() - 1L
-    val overridesByMaster = events.filter { it.masterId != null }.groupBy { it.masterId!! }
+    val index = getOrBuildIndex(events)
 
-    for (ev in events) {
-      if (ev.masterId != null) continue // rendered through master replacement
+    // 1. Fast indexed scan of non-recurring events: stop at startEpochMillis > rangeEndMillis,
+    //    and skip ahead using maxEndPrefix binary search when endEpochMillis < rangeStartMillis.
+    val nonRec = index.sortedNonRecurring
+    val maxEnd = index.maxEndPrefix
+    var lo = 0
+    var hi = nonRec.size
+    while (lo < hi) {
+      val mid = (lo + hi) ushr 1
+      if (maxEnd[mid] < rangeStartMillis) lo = mid + 1 else hi = mid
+    }
+    var i = lo
+    while (i < nonRec.size && result.size < MAX_EXPANSION_INSTANCES) {
+      val ev = nonRec[i]
+      if (ev.startEpochMillis > rangeEndMillis) break
+      if (ev.endEpochMillis >= rangeStartMillis) {
+        val startDay = DayKey.fromEpochMillis(ev.startEpochMillis, ev.timeZoneId)
+        val endDay = DayKey.fromEpochMillis(ev.endEpochMillis, ev.timeZoneId)
+        val firstDay = maxOf(startDay, rangeStart)
+        val lastDay = minOf(endDay, rangeEnd)
+        var d = firstDay
+        var spanGuard = 0
+        while (d <= lastDay && spanGuard < 60 && result.size < MAX_EXPANSION_INSTANCES) {
+          val occStart =
+            when {
+              ev.isAllDay -> d.startEpochMillis()
+              d == startDay -> ev.startEpochMillis
+              else -> d.startEpochMillis()
+            }
+          val occEnd =
+            when {
+              ev.isAllDay -> d.epochMillisAt(23, 59)
+              d == endDay -> ev.endEpochMillis
+              else -> d.epochMillisAt(23, 59)
+            }
+          result.add(EventOccurrence(ev, d, occStart, occEnd))
+          d = d.plusDays(1)
+          spanGuard++
+        }
+      }
+      i++
+    }
+
+    val overridesByMaster = index.overridesByMaster
+    for (ev in index.recurring) {
       if (result.size >= MAX_EXPANSION_INSTANCES) break
       val rule = ev.resolvedRecurrence()
-      val exceptions = RecurrenceFormatters.parseExceptionDates(ev.exceptionDates)
+      val exceptions =
+        if (ev.exceptionDates.isBlank()) emptySet()
+        else RecurrenceFormatters.parseExceptionDates(ev.exceptionDates)
       val tz = TimeZoneOptions.resolveTimeZone(ev.timeZoneId)
 
       if (rule == RecurrenceRule.NONE && ev.rrule.isBlank()) {
@@ -290,6 +388,7 @@ object RecurrenceExpander {
       val interval = ev.recurrenceInterval.coerceAtLeast(1)
       val maxCount = ev.recurrenceCount?.takeIf { it > 0 }
       val untilMillis = ev.untilUtc ?: ev.recurrenceUntilEpochMillis
+      if (untilMillis != null && untilMillis < rangeStartMillis) continue
       val startCal = Calendar.getInstance(tz).apply { timeInMillis = ev.startEpochMillis }
       val hour = startCal.get(Calendar.HOUR_OF_DAY)
       val minute = startCal.get(Calendar.MINUTE)
