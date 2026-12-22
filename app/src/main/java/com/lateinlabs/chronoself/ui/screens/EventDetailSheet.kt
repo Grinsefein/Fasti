@@ -64,6 +64,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.lateinlabs.chronoself.R
 import com.lateinlabs.chronoself.data.local.CalendarEntity
 import com.lateinlabs.chronoself.data.local.EventEntity
@@ -342,8 +343,17 @@ fun EventDetailContent(
 
     if (!event.attachmentUri.isNullOrBlank()) {
       Spacer(modifier = Modifier.height(12.dp))
+      val coilContext = LocalContext.current
+      val attachmentRequest =
+        remember(event.attachmentUri) {
+          ImageRequest.Builder(coilContext)
+            .data(Uri.parse(event.attachmentUri))
+            .size(1024)
+            .crossfade(true)
+            .build()
+        }
       AsyncImage(
-        model = Uri.parse(event.attachmentUri),
+        model = attachmentRequest,
         contentDescription = stringResource(R.string.cd_event_attachment),
         contentScale = ContentScale.Crop,
         modifier = Modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(16.dp)),

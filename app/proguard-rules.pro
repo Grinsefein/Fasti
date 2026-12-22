@@ -14,8 +14,15 @@
 
 # Uncomment this to preserve the line number information for
 # debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+-keepattributes SourceFile,LineNumberTable,Signature,InnerClasses,EnclosingMethod
 
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# Moshi: generated adapters are looked up reflectively by type name
+# (e.g. com.example.FooJsonAdapter), and Retrofit passes model types to Moshi.
+-keepnames class *JsonAdapter
+-keepclassmembers class * {
+    @com.squareup.moshi.Json <fields>;
+}

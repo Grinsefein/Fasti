@@ -81,6 +81,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.lateinlabs.chronoself.R
 import com.lateinlabs.chronoself.data.local.CalendarEntity
 import com.lateinlabs.chronoself.data.model.DayKey
@@ -666,8 +667,17 @@ fun EventComposerScreen(
 
         if (!draft.attachmentUri.isNullOrBlank()) {
           Box(modifier = Modifier.fillMaxWidth()) {
+            val coilContext = LocalContext.current
+            val attachmentRequest =
+              remember(draft.attachmentUri) {
+                ImageRequest.Builder(coilContext)
+                  .data(draft.attachmentUri?.let { Uri.parse(it) })
+                  .size(1024)
+                  .crossfade(true)
+                  .build()
+              }
             AsyncImage(
-              model = Uri.parse(draft.attachmentUri),
+              model = attachmentRequest,
               contentDescription = stringResource(R.string.cd_event_attachment),
               contentScale = ContentScale.Crop,
               modifier = Modifier.fillMaxWidth().height(150.dp).clip(RoundedCornerShape(16.dp)),
